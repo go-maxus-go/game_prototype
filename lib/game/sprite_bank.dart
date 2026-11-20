@@ -1,0 +1,259 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flame/cache.dart';
+import 'package:flame/components.dart';
+
+import '../config/game_config.dart';
+
+enum KnightSheet {
+  idle('knight/Idle.png'),
+  walk('knight/Walk.png'),
+  run('knight/Run.png'),
+  roll('knight/Rolling.png'),
+  melee('knight/Melee.png'),
+  melee2('knight/Melee2.png'),
+  meleeSpin('knight/MeleeSpin.png'),
+  special1('knight/Special1.png'),
+  pummel('knight/Pummel.png'),
+  meleeRun('knight/MeleeRun.png'),
+  takeDamage('knight/TakeDamage.png');
+
+  const KnightSheet(this.assetPath);
+  final String assetPath;
+}
+
+class SpriteBank {
+  SpriteBank(this._images);
+
+  final Images _images;
+
+  final Map<KnightSheet, ui.Image> _knightImages = {};
+  late final ui.Image stoneGround;
+  late final ui.Image grass;
+  late final ui.Image wall;
+  late final ui.Image props;
+
+  late final ui.Image demonSheet;
+  late final ui.Image ogreIdleSheet;
+  late final ui.Image ogreWalkSheet;
+  late final ui.Image ogreAttackSheet;
+  late final ui.Image witchSheet;
+  late final ui.Image treantSheet;
+
+  late final ui.Image explosionSheet;
+  late final ui.Image pulseSheet;
+  late final ui.Image hitSparkSheet;
+
+  // Pre-baked seamless repeating floor shaders (1 draw call for any arena size!)
+  late final ui.Image _trainingFloorTile;
+  late final ui.Image _battleFloorTile;
+  late final ui.Paint trainingFloorPaint;
+  late final ui.Paint battleFloorPaint;
+
+  // Pre-sliced prop sprites from TX Props.png
+  late final Sprite portalPadSprite;
+  late final Sprite tallPillarSprite;
+  late final Sprite brokenPillarSprite;
+  late final Sprite statueSprite;
+  late final Sprite crateSprite;
+  late final Sprite barrelSprite;
+  late final Sprite brazierSprite;
+  late final Sprite boulderSprite;
+
+  Future<void> loadAll() async {
+    for (final sheet in KnightSheet.values) {
+      _knightImages[sheet] = await _images.load(sheet.assetPath);
+    }
+    stoneGround = await _images.load('env/stone_ground.png');
+    grass = await _images.load('env/grass.png');
+    wall = await _images.load('env/wall.png');
+    props = await _images.load('env/props.png');
+
+    demonSheet = await _images.load('monsters/demon.png');
+    ogreIdleSheet = await _images.load('monsters/ogre-idle.png');
+    ogreWalkSheet = await _images.load('monsters/ogre-walk.png');
+    ogreAttackSheet = await _images.load('monsters/ogre-attack.png');
+    witchSheet = await _images.load('monsters/witch.png');
+    treantSheet = await _images.load('monsters/treant.png');
+
+    explosionSheet = await _images.load('vfx/explosion.png');
+    pulseSheet = await _images.load('vfx/pulse.png');
+    hitSparkSheet = await _images.load('vfx/hit_spark.png');
+
+    portalPadSprite = Sprite(
+      props,
+      srcPosition: Vector2(353, 269),
+      srcSize: Vector2(94, 72),
+    );
+    tallPillarSprite = Sprite(
+      props,
+      srcPosition: Vector2(352, 174),
+      srcSize: Vector2(32, 77),
+    );
+    brokenPillarSprite = Sprite(
+      props,
+      srcPosition: Vector2(416, 194),
+      srcSize: Vector2(32, 57),
+    );
+    statueSprite = Sprite(
+      props,
+      srcPosition: Vector2(445, 21),
+      srcSize: Vector2(37, 72),
+    );
+    crateSprite = Sprite(
+      props,
+      srcPosition: Vector2(160, 18),
+      srcSize: Vector2(32, 46),
+    );
+    barrelSprite = Sprite(
+      props,
+      srcPosition: Vector2(162, 153),
+      srcSize: Vector2(28, 36),
+    );
+    brazierSprite = Sprite(
+      props,
+      srcPosition: Vector2(453, 118),
+      srcSize: Vector2(22, 37),
+    );
+    boulderSprite = Sprite(
+      props,
+      srcPosition: Vector2(3, 430),
+      srcSize: Vector2(57, 42),
+    );
+
+    _trainingFloorTile = await _bakeFloorTile(
+      baseColor: const ui.Color(0xFF282B34),
+      slabAlpha: 0.36,
+    );
+    _battleFloorTile = await _bakeFloorTile(
+      baseColor: const ui.Color(0xFF1F1D24),
+      slabAlpha: 0.28,
+    );
+
+    final identityMatrix = Float64List.fromList(<double>[
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ]);
+
+    trainingFloorPaint = ui.Paint()
+      ..shader = ui.ImageShader(
+        _trainingFloorTile,
+        ui.TileMode.repeated,
+        ui.TileMode.repeated,
+        identityMatrix,
+      );
+    battleFloorPaint = ui.Paint()
+      ..shader = ui.ImageShader(
+        _battleFloorTile,
+        ui.TileMode.repeated,
+        ui.TileMode.repeated,
+        identityMatrix,
+      );
+  }
+
+  /// Bakes a seamless 192x144 staggered stone-slab + isometric diamond grid tile once at startup.
+  Future<ui.Image> _bakeFloorTile({
+    required ui.Color baseColor,
+    required double slabAlpha,
+  }) async {
+    const w = 192;
+    const h = 144;
+    const tileW = 96.0;
+    const tileH = 72.0;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, const ui.Rect.fromLTWH(0, 0, 192, 144));
+
+    canvas.drawRect(
+      const ui.Rect.fromLTWH(0, 0, 192, 144),
+      ui.Paint()..color = baseColor,
+    );
+
+    const srcSlab = ui.Rect.fromLTWH(4, 4, 88, 88);
+    final tilePaint = ui.Paint()
+      ..filterQuality = ui.FilterQuality.none
+      ..color = ui.Color.fromRGBO(255, 255, 255, slabAlpha);
+
+    // Row 0
+    for (final x in const [0.0, tileW]) {
+      canvas.drawImageRect(
+        stoneGround,
+        srcSlab,
+        ui.Rect.fromLTWH(x, 0, tileW - 2, tileH - 2),
+        tilePaint,
+      );
+    }
+    // Row 1 (half-tile stagger wrapped seamlessly at x=-48, 48, 144)
+    for (final x in const [-tileW * 0.5, tileW * 0.5, tileW * 1.5]) {
+      canvas.drawImageRect(
+        stoneGround,
+        srcSlab,
+        ui.Rect.fromLTWH(x, tileH, tileW - 2, tileH - 2),
+        tilePaint,
+      );
+    }
+
+    // Seamless isometric diamond grid lines
+    final isoPaint = ui.Paint()
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..color = const ui.Color(0x16FFFFFF);
+    for (var row = 0; row < 2; row++) {
+      final cy = row * tileH;
+      for (var col = 0; col < 2; col++) {
+        final cx = col * tileW;
+        final path = ui.Path()
+          ..moveTo(cx + tileW * 0.5, cy)
+          ..lineTo(cx + tileW, cy + tileH * 0.5)
+          ..lineTo(cx + tileW * 0.5, cy + tileH)
+          ..lineTo(cx, cy + tileH * 0.5)
+          ..close();
+        canvas.drawPath(path, isoPaint);
+      }
+    }
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(w, h);
+    picture.dispose();
+    return image;
+  }
+
+  ui.Image knightImage(KnightSheet sheet) => _knightImages[sheet]!;
+
+  KnightSheet attackSheetFor({
+    required WeaponType weapon,
+    required AttackKind kind,
+    required bool isSpecialThirdHit,
+  }) {
+    switch (weapon) {
+      case WeaponType.sword:
+        if (isSpecialThirdHit) return KnightSheet.meleeSpin;
+        return kind == AttackKind.fast ? KnightSheet.melee : KnightSheet.melee2;
+      case WeaponType.hammer:
+        if (isSpecialThirdHit) return KnightSheet.special1;
+        return kind == AttackKind.fast
+            ? KnightSheet.melee2
+            : KnightSheet.special1;
+      case WeaponType.spear:
+        if (isSpecialThirdHit) return KnightSheet.meleeRun;
+        return kind == AttackKind.fast
+            ? KnightSheet.pummel
+            : KnightSheet.meleeRun;
+    }
+  }
+}

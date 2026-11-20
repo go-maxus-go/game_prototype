@@ -1,0 +1,123 @@
+# Diablo-Style 2D Combat Prototype Configuration
+# Edit any values here in the Training Room YAML tab and click "Save & Apply"
+# (or adjust sliders in the Quick Tune tab for instant live updates).
+
+hero:
+  maxHp: 250.0
+  walkSpeed: 190.0
+  runSpeed: 330.0
+  dashDistance: 165.0
+  dashDuration: 0.20
+  doubleTapWindowSeconds: 0.30
+  chordGraceSeconds: 0.11
+  hitboxRadius: 20.0
+  invulnerabilitySeconds: 0.35
+
+combo:
+  # Multiplicative speed increase per combo hit:
+  # duration = baseDuration / (1 + speedIncreasePercent / 100)^comboCount
+  speedIncreasePercent: 12.0
+  specialEveryNthHit: 3
+
+weapons:
+  sword:
+    range: 105.0
+    angleDegrees: 135.0
+    # Every 3rd combo hit: 360-degree spin attacking all enemies around
+    specialSpinRange: 120.0
+    specialDamageMultiplier: 1.35
+    fastAttack:
+      backSwing: 0.12
+      forwardSwing: 0.10
+      hit: 0.17
+      returnPhase: 0.14
+      damage: 26.0
+      dashDistance: 95.0
+    strongAttack:
+      # 1.5x slower, 1.5x damage, significantly longer dash
+      backSwing: 0.18
+      forwardSwing: 0.15
+      hit: 0.255
+      returnPhase: 0.21
+      damage: 39.0
+      dashDistance: 215.0
+
+  hammer:
+    range: 98.0
+    angleDegrees: 95.0
+    # Every 3rd combo hit: slams ground and stuns enemies
+    specialStunDurationSeconds: 1.8
+    specialStunRangeMultiplier: 1.25
+    specialDamageMultiplier: 1.4
+    fastAttack:
+      backSwing: 0.20
+      forwardSwing: 0.15
+      hit: 0.19
+      returnPhase: 0.22
+      damage: 38.0
+      dashDistance: 85.0
+    strongAttack:
+      # 1.5x slower, 1.5x damage, significantly longer dash
+      backSwing: 0.30
+      forwardSwing: 0.225
+      hit: 0.285
+      returnPhase: 0.33
+      damage: 57.0
+      dashDistance: 195.0
+
+  spear:
+    range: 165.0
+    angleDegrees: 46.0
+    # Every 3rd combo hit: longer range and pushes enemies back
+    specialRangeMultiplier: 1.40
+    specialKnockbackDistance: 95.0
+    specialDamageMultiplier: 1.30
+    fastAttack:
+      backSwing: 0.11
+      forwardSwing: 0.09
+      hit: 0.16
+      returnPhase: 0.13
+      damage: 24.0
+      dashDistance: 110.0
+    strongAttack:
+      # 1.5x slower, 1.5x damage, significantly longer dash
+      backSwing: 0.165
+      forwardSwing: 0.135
+      hit: 0.24
+      returnPhase: 0.195
+      damage: 36.0
+      dashDistance: 245.0
+
+trainingRoom:
+  width: 1280.0
+  height: 820.0
+  dummyHp: 5000.0
+  dummyRegenDelaySeconds: 3.0
+
+battleRoom:
+  # Room size relative to camera viewport (3.0 = 3x camera width & height)
+  cameraSizeMultiplier: 3.0
+  spawnIntervalSeconds: 5.0
+  maxActiveMonsters: 35
+  scaling:
+    # Progressive monster scaling per spawned monster
+    hpPercentPerSpawn: 7.0
+    damagePercentPerSpawn: 5.0
+    speedPercentPerSpawn: 1.5
+  meleeMonster:
+    maxHp: 95.0
+    damage: 18.0
+    moveSpeed: 135.0
+    attackRange: 58.0
+    attackWindupSeconds: 0.42
+    attackCooldownSeconds: 1.15
+  rangedMonster:
+    maxHp: 65.0
+    damage: 15.0
+    moveSpeed: 105.0
+    # 0.5 = half screen (camera width) firing distance
+    attackRangeScreenFraction: 0.50
+    attackWindupSeconds: 0.50
+    attackCooldownSeconds: 1.75
+    projectileSpeed: 310.0
+    projectileRadius: 11.0

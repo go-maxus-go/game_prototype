@@ -1,0 +1,286 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flame/components.dart';
+import 'package:flutter/painting.dart';
+
+import '../sprite_bank.dart';
+import 'damage_target.dart';
+import 'vfx_components.dart';
+
+class DummyMonster extends CombatTarget {
+  DummyMonster({
+    required Vector2 worldPos,
+    required this.sprites,
+    required double maxHp,
+    required this._regenDelaySeconds,
+  }) : _maxHp = maxHp,
+       _hp = maxHp,
+       super(position: worldPos.clone(), bodyRadius: 30.0) {
+    priority = position.y.round();
+  }
+
+  final SpriteBank sprites;
+  double _maxHp;
+  double _hp;
+  double _regenDelaySeconds;
+
+  double get maxHp => _maxHp;
+  double get hp => _hp;
+  double get regenDelaySeconds => _regenDelaySeconds;
+
+  double _timeSinceLastHit = 999.0;
+  double _hitFlashTimer = 0.0;
+  double _stunTimer = 0.0;
+  Vector2 _visualShakeOffset = Vector2.zero();
+  double _animTime = 0.0;
+  String _cachedLabelText = '';
+  TextPainter? _cachedLabelPainter;
+
+  // Rolling 4-second DPS meter for training feedback
+  final List<(double timestamp, double dmg)> _recentHits = [];
+  double totalClock = 0.0;
+
+  double get recentDps {
+    if (_recentHits.isEmpty) return 0.0;
+    final sum = _recentHits.fold<double>(0.0, (acc, e) => acc + e.$2);
+    final span = math.max(1.0, totalClock - _recentHits.first.$1);
+    return sum / math.min(4.0, span);
+  }
+
+  double get regenCountdownProgress {
+    if (_hp >= _maxHp) return 1.0;
+    return (_timeSinceLastHit / _regenDelaySeconds).clamp(0.0, 1.0);
+  }
+
+  @override
+  bool get isTargetAlive => true;
+
+  void applyConfig({required double maxHp, required double regenDelaySeconds}) {
+    final wasFull = _hp >= _maxHp - 0.01;
+    _maxHp = maxHp;
+    _regenDelaySeconds = regenDelaySeconds;
+    if (wasFull || _hp > _maxHp) {
+      _hp = _maxHp;
+    }
+  }
+
+  @override
+  void receiveAttackHit({
+    required int swingId,
+    required double damage,
+    required double stunSeconds,
+    required Vector2 knockbackVector,
+    required bool isSpecial,
+  }) {
+    markHitBySwing(swingId);
+    _hp = math.max(1.0, _hp - damage);
+    _timeSinceLastHit = 0.0;
+    _hitFlashTimer = 0.14;
+    _recentHits.add((totalClock, damage));
+
+    if (stunSeconds > 0) {
+      _stunTimer = math.max(_stunTimer, stunSeconds);
+    }
+
+    // Visual shudder on hit / Spear pushback without moving the dummy's world position!
+    if (knockbackVector.length2 > 1.0) {
+      _visualShakeOffset = knockbackVector.normalized() * 14.0;
+    } else {
+      _visualShakeOffset = Vector2((swingId.isEven ? 1 : -1) * 5.0, -3.0);
+    }
+
+    final parentWorld = parent;
+    if (parentWorld != null) {
+      parentWorld.add(
+        SpriteSheetBurstVfx(
+          sheet: sprites.hitSparkSheet,
+          frameCount: 7,
+          frameWidth: 32,
+          frameHeight: 32,
+          worldPos: position + Vector2(0, -34),
+          renderSize: Vector2.all(isSpecial ? 68 : 50),
+        ),
+      );
+      parentWorld.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2((swingId % 3 - 1) * 14.0, -72),
+          text: '-${damage.toStringAsFixed(0)}',
+          color: isSpecial ? const Color(0xFFFDE047) : const Color(0xFFF8FAFC),
+          fontSize: isSpecial ? 19.0 : 15.0,
+        ),
+      );
+      if (stunSeconds > 0) {
+        parentWorld.add(
+          FloatingTextComponent(
+            worldPos: position + Vector2(0, -96),
+            text: 'STUNNED (${stunSeconds.toStringAsFixed(1)}s)',
+            color: const Color(0xFFFBBF24),
+            fontSize: 13.5,
+          ),
+        );
+      } else if (knockbackVector.length2 > 1.0) {
+        parentWorld.add(
+          FloatingTextComponent(
+            worldPos: position + Vector2(0, -96),
+            text: 'PUSHBACK! (IMMOBILE DUMMY)',
+            color: const Color(0xFF6EE7B7),
+            fontSize: 12.5,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    totalClock += dt;
+    _recentHits.removeWhere((e) => totalClock - e.$1 > 4.0);
+
+    if (_stunTimer > 0) {
+      _stunTimer = math.max(0.0, _stunTimer - dt);
+    } else {
+      _animTime += dt;
+    }
+
+    if (_hitFlashTimer > 0) {
+      _hitFlashTimer = math.max(0.0, _hitFlashTimer - dt);
+    }
+
+    if (_visualShakeOffset.length2 > 0.05) {
+      _visualShakeOffset.scale(math.pow(0.001, dt).toDouble());
+    } else {
+      _visualShakeOffset.setZero();
+    }
+
+    if (_hp < _maxHp) {
+      _timeSinceLastHit += dt;
+      if (_timeSinceLastHit >= _regenDelaySeconds) {
+        _hp = _maxHp;
+        parent?.add(
+          FloatingTextComponent(
+            worldPos: position + Vector2(0, -82),
+            text: 'FULL HP REGENERATED',
+            color: const Color(0xFF4ADE80),
+            fontSize: 13.0,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  void render(ui.Canvas canvas) {
+    // Ground shadow + target ring
+    final ringPaint = ui.Paint()
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..color = const Color(0x88F59E0B);
+    canvas.drawOval(
+      ui.Rect.fromCenter(
+        center: ui.Offset.zero,
+        width: bodyRadius * 2.1,
+        height: bodyRadius * 1.55,
+      ),
+      ringPaint,
+    );
+
+    // Treant sprite (4 frames of 80x84)
+    final frame = ((_animTime * 5.0).floor()) % 4;
+    final src = ui.Rect.fromLTWH(frame * 80.0, 0, 80, 84);
+    const drawW = 108.0;
+    const drawH = 114.0;
+    final dst = ui.Rect.fromLTWH(
+      -drawW * 0.5 + _visualShakeOffset.x,
+      -drawH + 14.0 + _visualShakeOffset.y,
+      drawW,
+      drawH,
+    );
+
+    final paint = ui.Paint()..filterQuality = ui.FilterQuality.none;
+    if (_hitFlashTimer > 0) {
+      paint.colorFilter = const ui.ColorFilter.mode(
+        Color(0xBBFFFFFF),
+        ui.BlendMode.srcATop,
+      );
+    } else if (_stunTimer > 0) {
+      paint.colorFilter = const ui.ColorFilter.mode(
+        Color(0x55FACC15),
+        ui.BlendMode.srcATop,
+      );
+    }
+    canvas.drawImageRect(sprites.treantSheet, src, dst, paint);
+
+    // Stunned orbiting stars
+    if (_stunTimer > 0) {
+      final starPaint = ui.Paint()..color = const Color(0xFFFDE047);
+      for (var i = 0; i < 3; i++) {
+        final a = totalClock * 6.5 + i * (2 * math.pi / 3);
+        canvas.drawCircle(
+          ui.Offset(math.cos(a) * 22.0, -96.0 + math.sin(a) * 7.0),
+          4.0,
+          starPaint,
+        );
+      }
+    }
+
+    // Overhead HP bar + 3-second regen countdown bar
+    const barW = 86.0;
+    const barH = 8.0;
+    const barTop = -114.0;
+    final bgRect = ui.Rect.fromLTWH(-barW * 0.5, barTop, barW, barH);
+    canvas.drawRRect(
+      ui.RRect.fromRectAndRadius(bgRect, const ui.Radius.circular(3)),
+      ui.Paint()..color = const Color(0xCC0F172A),
+    );
+    final hpRatio = (_hp / _maxHp).clamp(0.0, 1.0);
+    final fillRect = ui.Rect.fromLTWH(
+      -barW * 0.5 + 1,
+      barTop + 1,
+      (barW - 2) * hpRatio,
+      barH - 2,
+    );
+    canvas.drawRRect(
+      ui.RRect.fromRectAndRadius(fillRect, const ui.Radius.circular(2)),
+      ui.Paint()..color = const Color(0xFFEF4444),
+    );
+
+    // Regen timer bar right below HP bar when damaged
+    if (_hp < _maxHp) {
+      final regenRatio = regenCountdownProgress;
+      final regenRect = ui.Rect.fromLTWH(
+        -barW * 0.5,
+        barTop + barH + 2,
+        barW * regenRatio,
+        3.0,
+      );
+      canvas.drawRect(regenRect, ui.Paint()..color = const Color(0xFF38BDF8));
+    }
+
+    final labelText = 'DUMMY  ${_hp.toStringAsFixed(0)} / ${_maxHp.toStringAsFixed(0)}';
+    if (_cachedLabelPainter == null || _cachedLabelText != labelText) {
+      _cachedLabelText = labelText;
+      _cachedLabelPainter = TextPainter(
+        text: TextSpan(
+          text: labelText,
+          style: const TextStyle(
+            color: Color(0xFFFDE68A),
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            shadows: [
+              Shadow(
+                color: Color(0xEE000000),
+                offset: Offset(1, 1),
+                blurRadius: 2,
+              ),
+            ],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+    }
+    final tp = _cachedLabelPainter!;
+    tp.paint(canvas, Offset(-tp.width * 0.5, barTop - 15));
+  }
+}

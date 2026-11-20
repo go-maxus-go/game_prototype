@@ -1,0 +1,607 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:combat_prototype/combat/combat_controller.dart';
+import 'package:combat_prototype/combat/movement_controller.dart';
+import 'package:combat_prototype/config/game_config.dart';
+import 'package:combat_prototype/game/combat_game.dart';
+import 'package:combat_prototype/game/components/enemy_monster.dart';
+import 'package:combat_prototype/game/components/projectile_component.dart';
+import 'package:combat_prototype/game/components/room_arena.dart';
+import 'package:combat_prototype/game/sprite_bank.dart';
+import 'package:combat_prototype/ui/hud_overlay.dart';
+import 'package:combat_prototype/ui/training_config_panel.dart';
+import 'package:flame/cache.dart';
+import 'package:flame/components.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  group('HeroCombatController mechanics', () {
+    test('8-directional WASD mapping covers all 8 directions cleanly', () {
+      expect(
+        Direction8.fromWasd(w: false, a: false, s: false, d: true),
+        Direction8.east,
+      );
+      expect(
+        Direction8.fromWasd(w: false, a: false, s: true, d: true),
+        Direction8.southEast,
+      );
+      expect(
+        Direction8.fromWasd(w: false, a: false, s: true, d: false),
+        Direction8.south,
+      );
+      expect(
+        Direction8.fromWasd(w: false, a: true, s: true, d: false),
+        Direction8.southWest,
+      );
+      expect(
+        Direction8.fromWasd(w: false, a: true, s: false, d: false),
+        Direction8.west,
+      );
+      expect(
+        Direction8.fromWasd(w: true, a: true, s: false, d: false),
+        Direction8.northWest,
+      );
+      expect(
+        Direction8.fromWasd(w: true, a: false, s: false, d: false),
+        Direction8.north,
+      );
+      expect(
+        Direction8.fromWasd(w: true, a: false, s: false, d: true),
+        Direction8.northEast,
+      );
+      // Opposing keys cancel out
+      expect(Direction8.fromWasd(w: true, a: false, s: true, d: false), isNull);
+    });
+
+    test('Pressing attack before Hit window drops active combo and locks out current swing', () {
+      final cfg = GameConfig.defaults();
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => true,
+        onUpdateHitPhase: (_) => true,
+      );
+
+      // Attack #1: clean timing into Hit -> combos into Attack #2
+      ctrl.requestAttack(AttackKind.fast);
+      ctrl.update(0.24); // inside Hit
+      expect(ctrl.phase, AttackPhase.hit);
+      expect(ctrl.isComboEligibleInHitWindow, isTrue);
+
+      ctrl.requestAttack(AttackKind.fast);
+      expect(ctrl.comboCount, 1);
+      final expectedMult = 1.0 + cfg.combo.speedRate;
+      expect(ctrl.speedMultiplier, closeTo(expectedMult, 1e-6));
+      expect(ctrl.phase, AttackPhase.returnPhase);
+      expect(
+        ctrl.phaseDuration,
+        closeTo(cfg.sword.fastAttack.returnPhase / expectedMult, 1e-6),
+      );
+
+      // Finish Return -> Attack #2 starts in Back Swing with comboCount = 1
+      ctrl.update(ctrl.phaseDuration + 0.01);
+      expect(ctrl.phase, AttackPhase.backSwing);
+      expect(ctrl.comboCount, 1);
+
+      // Press J early during Back Swing -> combo DROPS immediately to 0 and 1.0x speed!
+      ctrl.requestAttack(AttackKind.fast);
+      expect(ctrl.comboCount, 0);
+      expect(ctrl.speedMultiplier, 1.0);
+      expect(ctrl.comboWindowLockedOut, isTrue);
+      expect(ctrl.lastFeedback, CombatFeedback.tooEarlyComboDropped);
+
+      // Advance into Hit of that same swing -> NOT combo-eligible; pressing J does NOT combo
+      while (ctrl.phase != AttackPhase.hit) {
+        ctrl.update(0.02);
+      }
+      expect(ctrl.isComboEligibleInHitWindow, isFalse);
+      ctrl.requestAttack(AttackKind.fast);
+      expect(ctrl.comboCount, 0);
+      expect(ctrl.speedMultiplier, 1.0);
+    });
+
+    test('Pressing attack during Return while combo is queued also drops combo', () {
+      final cfg = GameConfig.defaults();
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => true,
+        onUpdateHitPhase: (_) => true,
+      );
+
+      ctrl.requestAttack(AttackKind.fast);
+      ctrl.update(0.24); // Hit
+      ctrl.requestAttack(AttackKind.fast); // Combos into Return -> Attack #2
+      expect(ctrl.comboCount, 1);
+      expect(ctrl.phase, AttackPhase.returnPhase);
+
+      // Mash J again during Return before Attack #2 Hit window -> drops combo!
+      ctrl.requestAttack(AttackKind.fast);
+      expect(ctrl.comboCount, 0);
+      expect(ctrl.speedMultiplier, 1.0);
+      expect(ctrl.lastFeedback, CombatFeedback.tooEarlyComboDropped);
+    });
+
+    test('Infinite multiplicative combo scaling and every 3rd hit special across weapons', () {
+      final cfg = GameConfig.defaults();
+      final startedSwings = <ActiveSwingSpec>[];
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => true,
+        onUpdateHitPhase: (_) => true,
+        onSwingStarted: startedSwings.add,
+      );
+
+      // Attack #1: Sword Fast
+      ctrl.requestAttack(AttackKind.fast);
+      expect(startedSwings.last.attackNumberInCombo, 1);
+      expect(startedSwings.last.isSpecialThirdHit, isFalse);
+
+      // Advance to Hit of Attack #1, queue switch to Hammer (2) + Strong Attack (K)
+      ctrl.update(0.24);
+      expect(ctrl.phase, AttackPhase.hit);
+      ctrl.requestWeaponSwitch(WeaponType.hammer);
+      // Weapon does NOT switch mid-swing; still Sword during Return!
+      expect(ctrl.activeWeapon, WeaponType.sword);
+      expect(ctrl.pendingWeapon, WeaponType.hammer);
+
+      ctrl.requestAttack(AttackKind.strong);
+      expect(ctrl.phase, AttackPhase.returnPhase);
+      expect(ctrl.activeWeapon, WeaponType.sword);
+
+      // Complete Return -> switches instantly to Hammer for Attack #2!
+      ctrl.update(ctrl.phaseDuration + 0.01);
+      expect(ctrl.activeWeapon, WeaponType.hammer);
+      expect(ctrl.pendingWeapon, isNull);
+      expect(startedSwings.last.weapon, WeaponType.hammer);
+      expect(startedSwings.last.kind, AttackKind.strong);
+      expect(startedSwings.last.attackNumberInCombo, 2);
+      expect(startedSwings.last.isSpecialThirdHit, isFalse);
+
+      // Advance into Hit of Attack #2 (Hammer Strong at 1.12x speed)
+      ctrl.update(
+        ctrl.currentBackDuration + ctrl.currentForwardDuration + 0.02,
+      );
+      expect(ctrl.phase, AttackPhase.hit);
+
+      // Switch to Spear (3) and combo into Attack #3 (#3 in combo -> SPECIAL!)
+      ctrl.requestWeaponSwitch(WeaponType.spear);
+      ctrl.requestAttack(AttackKind.fast);
+      expect(ctrl.comboCount, 2);
+      expect(
+        ctrl.speedMultiplier,
+        closeTo(math.pow(1.0 + cfg.combo.speedRate, 2).toDouble(), 1e-6),
+      );
+
+      // Finish Return -> Attack #3 starts with Spear + 3rd-hit special (longer range + pushback)
+      ctrl.update(ctrl.phaseDuration + 0.01);
+      expect(ctrl.activeWeapon, WeaponType.spear);
+      expect(startedSwings.last.attackNumberInCombo, 3);
+      expect(startedSwings.last.isSpecialThirdHit, isTrue);
+      expect(startedSwings.last.knockbackDistance, greaterThan(0));
+      expect(
+        startedSwings.last.range,
+        closeTo(cfg.spear.range * cfg.spear.specialRangeMultiplier, 1e-5),
+      );
+    });
+
+    test('Missing target (0 damage) resets combo and animation speed back to normal', () {
+      final cfg = GameConfig.defaults();
+      var dealDamage = true;
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => dealDamage,
+        onUpdateHitPhase: (_) => dealDamage,
+      );
+
+      // Attack #1 hits -> combo to Attack #2
+      ctrl.requestAttack(AttackKind.fast);
+      ctrl.update(0.24);
+      ctrl.requestAttack(AttackKind.fast);
+      expect(ctrl.comboCount, 1);
+
+      // Attack #2 misses (deals no damage)
+      dealDamage = false;
+      ctrl.update(
+        ctrl.phaseDuration +
+            ctrl.currentBackDuration +
+            ctrl.currentForwardDuration +
+            0.02,
+      );
+      while (ctrl.phase != AttackPhase.hit) {
+        ctrl.update(0.02);
+      }
+      expect(ctrl.currentAttackDealtDamage, isFalse);
+
+      // Pressing J during missed Hit does NOT combo; resets speed to 1.0
+      ctrl.requestAttack(AttackKind.fast);
+      expect(ctrl.comboCount, 0);
+      expect(ctrl.speedMultiplier, 1.0);
+    });
+
+    test('Missing Hit window resets combo and speed back to normal', () {
+      final cfg = GameConfig.defaults();
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => true,
+        onUpdateHitPhase: (_) => true,
+      );
+
+      ctrl.requestAttack(AttackKind.fast);
+      ctrl.update(0.24);
+      ctrl.requestAttack(AttackKind.fast);
+      expect(ctrl.comboCount, 1);
+
+      // Let Attack #2 play all the way past Hit without pressing J/K
+      ctrl.update(1.0);
+      expect(ctrl.comboCount, 0);
+      expect(ctrl.speedMultiplier, 1.0);
+      expect(ctrl.phase, AttackPhase.idle);
+    });
+
+    test(
+      'Dash movement runs across Back Swing + Forward Swing and stops at Hit',
+      () {
+        final cfg = GameConfig.defaults();
+        final ctrl = HeroCombatController(
+          config: cfg,
+          onEnterHitPhase: (_) => false,
+          onUpdateHitPhase: (_) => false,
+        );
+
+        ctrl.requestAttack(AttackKind.strong, heldWasd: Direction8.northEast);
+        expect(ctrl.facing, Direction8.northEast);
+        expect(ctrl.canWalkNormally, isFalse);
+
+        final dashTime = ctrl.currentBackDuration + ctrl.currentForwardDuration;
+        final expectedSpeed = cfg.sword.strongAttack.dashDistance / dashTime;
+        expect(ctrl.currentDashVelocity.length, closeTo(expectedSpeed, 1e-4));
+
+        // Advance into Hit -> dash velocity becomes zero (hero has landed!)
+        ctrl.update(dashTime + 0.01);
+        expect(ctrl.phase, AttackPhase.hit);
+        expect(ctrl.currentDashVelocity.length, 0.0);
+      },
+    );
+
+    test('YAML config round-trip preserves movement and combat values', () {
+      final original = GameConfig.defaults();
+      final yamlStr = original.toYamlString();
+      final reparsed = GameConfig.fromYamlString(yamlStr);
+
+      expect(reparsed.hero.walkSpeed, original.hero.walkSpeed);
+      expect(reparsed.hero.runSpeed, original.hero.runSpeed);
+      expect(reparsed.hero.dashDistance, original.hero.dashDistance);
+      expect(
+        reparsed.combo.speedIncreasePercent,
+        original.combo.speedIncreasePercent,
+      );
+      expect(
+        reparsed.sword.strongAttack.damage,
+        original.sword.strongAttack.damage,
+      );
+      expect(
+        reparsed.hammer.specialStunDurationSeconds,
+        original.hammer.specialStunDurationSeconds,
+      );
+      expect(
+        reparsed.spear.specialKnockbackDistance,
+        original.spear.specialKnockbackDistance,
+      );
+      expect(
+        reparsed.battleRoom.spawnIntervalSeconds,
+        original.battleRoom.spawnIntervalSeconds,
+      );
+    });
+  });
+
+  group('HeroMovementController (walk, double-tap dash, diagonal chord, run)', () {
+    test('Single WASD press walks at walkSpeed and idles on release', () {
+      final cfg = GameConfig.defaults();
+      final move = HeroMovementController(config: cfg);
+
+      move.syncHeldMask(WasdBits.d, movementLocked: false);
+      expect(move.state, MovementState.walking);
+      expect(move.facing, Direction8.east);
+      expect(move.currentVelocity.x, closeTo(cfg.hero.walkSpeed, 1e-5));
+
+      final disp = move.update(0.10, movementLocked: false);
+      expect(disp.x, closeTo(cfg.hero.walkSpeed * 0.10, 1e-5));
+
+      move.syncHeldMask(0, movementLocked: false);
+      expect(move.state, MovementState.idle);
+      expect(move.currentVelocity.length, 0.0);
+    });
+
+    test(
+      'Double-tap cardinal dashes exact dashDistance and runs when held',
+      () {
+        final cfg = GameConfig.defaults();
+        final move = HeroMovementController(config: cfg);
+
+        // Tap 1: press W at 0ms, release at 80ms
+        move.syncHeldMask(WasdBits.w, movementLocked: false);
+        move.update(0.08, movementLocked: false);
+        move.syncHeldMask(0, movementLocked: false);
+
+        // Tap 2: press W at 170ms and KEEP IT HELD!
+        move.update(0.09, movementLocked: false);
+        move.syncHeldMask(WasdBits.w, movementLocked: false);
+
+        expect(move.state, MovementState.dashing);
+        expect(move.dashDirection, Direction8.north);
+
+        // Integrate across dash duration
+        final totalDashDisp = Vector2.zero();
+        for (var i = 0; i < 10; i++) {
+          totalDashDisp.add(move.update(0.02, movementLocked: false));
+        }
+        expect(totalDashDisp.length, closeTo(cfg.hero.dashDistance, 0.5));
+
+        // Because W stayed pressed, hero immediately transitions to running at runSpeed!
+        expect(move.state, MovementState.running);
+        expect(move.currentVelocity.length, closeTo(cfg.hero.runSpeed, 1e-5));
+        expect(move.facing, Direction8.north);
+
+        // Releasing W returns to idle; next single W press walks again
+        move.syncHeldMask(0, movementLocked: false);
+        expect(move.state, MovementState.idle);
+        move.update(0.05, movementLocked: false);
+        move.syncHeldMask(WasdBits.w, movementLocked: false);
+        expect(move.state, MovementState.walking);
+      },
+    );
+
+    test('Double-tap diagonal chord WD + WD with delay between W and D dashes NE and runs NE when held', () {
+      final cfg = GameConfig.defaults();
+      final move = HeroMovementController(config: cfg);
+
+      // Tap 1: W at 0ms, D at 45ms, release W at 95ms, release D at 130ms
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      move.update(0.045, movementLocked: false);
+      move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+      move.update(0.050, movementLocked: false);
+      move.syncHeldMask(WasdBits.d, movementLocked: false);
+      move.update(0.035, movementLocked: false);
+      move.syncHeldMask(0, movementLocked: false);
+
+      // Pause 85ms between Tap 1 and Tap 2
+      move.update(0.085, movementLocked: false);
+
+      // Tap 2: press W first, then D 55ms later, and KEEP WD HELD!
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      // Should wait briefly in chord grace instead of immediately dashing pure North!
+      expect(move.state, isNot(MovementState.dashing));
+      move.update(0.055, movementLocked: false);
+      move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+
+      expect(move.state, MovementState.dashing);
+      expect(move.dashDirection, Direction8.northEast);
+      expect(move.facing, Direction8.northEast);
+
+      // Complete dash while holding WD -> transitions straight into running NE
+      move.update(cfg.hero.dashDuration + 0.01, movementLocked: false);
+      expect(move.state, MovementState.running);
+      expect(move.facing, Direction8.northEast);
+      expect(move.currentVelocity.length, closeTo(cfg.hero.runSpeed, 1e-4));
+    });
+
+    test(
+      'Reversed diagonal chord order (WD then DW with delay) also dashes NE',
+      () {
+        final cfg = GameConfig.defaults();
+        final move = HeroMovementController(config: cfg);
+
+        // Tap 1: W then D
+        move.syncHeldMask(WasdBits.w, movementLocked: false);
+        move.update(0.04, movementLocked: false);
+        move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+        move.update(0.05, movementLocked: false);
+        move.syncHeldMask(0, movementLocked: false);
+
+        // Tap 2: D first, then W 50ms later
+        move.update(0.09, movementLocked: false);
+        move.syncHeldMask(WasdBits.d, movementLocked: false);
+        move.update(0.05, movementLocked: false);
+        move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+
+        expect(move.state, MovementState.dashing);
+        expect(move.dashDirection, Direction8.northEast);
+      },
+    );
+
+    test(
+      'Releasing direction during dash ends dash in idle instead of running',
+      () {
+        final cfg = GameConfig.defaults();
+        final move = HeroMovementController(config: cfg);
+
+        move.syncHeldMask(WasdBits.s, movementLocked: false);
+        move.update(0.06, movementLocked: false);
+        move.syncHeldMask(0, movementLocked: false);
+        move.update(0.08, movementLocked: false);
+        move.syncHeldMask(WasdBits.s, movementLocked: false);
+        expect(move.state, MovementState.dashing);
+        expect(move.dashDirection, Direction8.south);
+
+        // Release S halfway through dash
+        move.update(cfg.hero.dashDuration * 0.5, movementLocked: false);
+        move.syncHeldMask(0, movementLocked: false);
+        expect(move.state, MovementState.dashing);
+
+        // Finish dash -> idle (NOT running)
+        move.update(cfg.hero.dashDuration * 0.6, movementLocked: false);
+        expect(move.state, MovementState.idle);
+      },
+    );
+
+    test('Long walk hold or repeated identical mask never triggers accidental dash', () {
+      final cfg = GameConfig.defaults();
+      final move = HeroMovementController(config: cfg);
+
+      // Hold W for 0.8s (long walk), release, and press W again 0.08s later
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      move.update(0.40, movementLocked: false);
+      move.syncHeldMask(WasdBits.w, movementLocked: false); // repeat no-op
+      move.update(0.40, movementLocked: false);
+      move.syncHeldMask(0, movementLocked: false);
+      move.update(0.08, movementLocked: false);
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+
+      expect(move.state, MovementState.walking);
+    });
+  });
+
+  testWidgets('HUD and TrainingConfigPanel layout cleanly without overflow', (
+    tester,
+  ) async {
+    final cfg = GameConfig.defaults();
+    final yaml = cfg.toYamlString();
+    final game = CombatPrototypeGame(
+      initialConfig: cfg,
+      initialYamlSource: yaml,
+    );
+
+    for (final viewSize in [const Size(1280, 720), const Size(820, 560)]) {
+      tester.view.physicalSize = viewSize;
+      tester.view.devicePixelRatio = 1.0;
+
+      var open = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                GameHudOverlay(
+                  game: game,
+                  isConfigOpen: open,
+                  onToggleConfig: () => open = !open,
+                  onRestoreGameFocus: () {},
+                ),
+                TrainingConfigPanel(
+                  config: cfg,
+                  defaultYamlSource: yaml,
+                  onConfigUpdated: (_) {},
+                  onTextFocusChanged: (_) {},
+                  onClose: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to YAML tab and back
+      await tester.tap(find.text('YAML Config File'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Quick Tune (Live)'));
+      await tester.pumpAndSettle();
+    }
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  });
+
+  test('Camera viewfinder position setter and +/- 5% zoom controls work accurately', () {
+    final cfg = GameConfig.defaults();
+    final game = CombatPrototypeGame(
+      initialConfig: cfg,
+      initialYamlSource: cfg.toYamlString(),
+    );
+    game.camera.viewfinder.position = Vector2(750, 420);
+    expect(game.camera.viewfinder.position.x, closeTo(750, 1e-6));
+    expect(game.camera.viewfinder.position.y, closeTo(420, 1e-6));
+
+    expect(game.cameraZoom, closeTo(1.0, 1e-6));
+    game.zoomIn();
+    expect(game.cameraZoom, closeTo(1.05, 1e-6));
+    expect(game.camera.viewfinder.zoom, closeTo(1.05, 1e-6));
+    game.zoomIn();
+    expect(game.cameraZoom, closeTo(1.10, 1e-6));
+    game.zoomOut();
+    expect(game.cameraZoom, closeTo(1.05, 1e-6));
+    game.zoomOut();
+    expect(game.cameraZoom, closeTo(1.00, 1e-6));
+    game.zoomOut();
+    expect(game.cameraZoom, closeTo(0.95, 1e-6));
+    expect(game.camera.viewfinder.zoom, closeTo(0.95, 1e-6));
+  });
+
+  test('EnemyProjectile and melee EnemyMonster render cleanly across all attack phases without throwing', () async {
+    final rec = ui.PictureRecorder();
+    final imgCanvas = ui.Canvas(rec);
+    imgCanvas.drawRect(
+      const ui.Rect.fromLTWH(0, 0, 1008, 100),
+      ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+    );
+    final dummyImg = await rec.endRecording().toImage(1008, 100);
+
+    final bank = SpriteBank(Images());
+    bank.pulseSheet = dummyImg;
+    bank.ogreIdleSheet = dummyImg;
+    bank.ogreWalkSheet = dummyImg;
+    bank.ogreAttackSheet = dummyImg;
+    bank.witchSheet = dummyImg;
+    bank.hitSparkSheet = dummyImg;
+    bank.explosionSheet = dummyImg;
+
+    final cfg = GameConfig.defaults();
+    final arena = RoomArena(
+      roomType: RoomType.battle,
+      arenaWidth: 2200,
+      arenaHeight: 1500,
+      sprites: bank,
+      obstacles: const [],
+      visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+    );
+
+    // 1. EnemyProjectile render regression check (previously threw on self-referencing static Paints)
+    final proj = EnemyProjectile(
+      origin: Vector2(400, 300),
+      direction: Vector2(1, 0),
+      speed: 300,
+      damage: 15,
+      radius: 11,
+      sprites: bank,
+      arena: arena,
+      heroPosGetter: () => Vector2(600, 300),
+      heroRadiusGetter: () => 20,
+      onHitHero: (_) {},
+    );
+    final renderRec = ui.PictureRecorder();
+    final canvas = ui.Canvas(renderRec);
+    proj.update(0.05);
+    expect(() => proj.render(canvas), returnsNormally);
+
+    // 2. Melee EnemyMonster windup -> striking -> cooldown cycle renders cleanly & deals damage
+    var heroDamageTaken = 0.0;
+    final melee = EnemyMonster(
+      archetype: MonsterArchetype.melee,
+      spawnPos: Vector2(420, 300),
+      sprites: bank,
+      arena: arena,
+      visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      configGetter: () => cfg,
+      cameraWidthGetter: () => 1280,
+      heroPosGetter: () => Vector2(460, 300),
+      heroRadiusGetter: () => 20,
+      siblingsGetter: () => const [],
+      onDamageHero: (d) => heroDamageTaken += d,
+      onKilled: (_) {},
+      hpMultiplier: 1.0,
+      damageMultiplier: 1.0,
+      speedMultiplier: 1.0,
+      tierNumber: 1,
+    );
+
+    // Step through chasing -> windup -> striking -> cooldown and render every step
+    for (var i = 0; i < 40; i++) {
+      melee.update(0.05);
+      expect(() => melee.render(canvas), returnsNormally);
+    }
+    expect(heroDamageTaken, greaterThan(0.0));
+    renderRec.endRecording().dispose();
+    dummyImg.dispose();
+  });
+}
