@@ -88,7 +88,7 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
       setState(() {
         _yamlStatusIsError = false;
         _yamlStatusMessage =
-            'YAML applied! Click game or press WASD/J/K to test.';
+            'YAML applied! Click game or press WASD/J/K/L to test.';
       });
     } catch (e) {
       setState(() {
@@ -396,16 +396,56 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
         ),
         const SizedBox(height: 10),
         _buildAttackEditorCard(
-          title: '${weaponCfg.type.label} — Fast Attack (Key J)',
+          title: '${weaponCfg.type.label} — Light Attack (Key J)',
           accent: const Color(0xFF0EA5E9),
-          atk: weaponCfg.fastAttack,
+          atk: weaponCfg.lightAttack,
           onChanged: (updatedAtk) => _emitSliderConfig(
-            cfg.withWeapon(weaponCfg.copyWith(fastAttack: updatedAtk)),
+            cfg.withWeapon(weaponCfg.copyWith(lightAttack: updatedAtk)),
           ),
         ),
         const SizedBox(height: 10),
         _buildAttackEditorCard(
-          title: '${weaponCfg.type.label} — Strong Attack (Key K)',
+          title: '${weaponCfg.type.label} — Medium Attack (Key K)',
+          accent: const Color(0xFFF59E0B),
+          atk: weaponCfg.mediumAttack,
+          headerTrailing: TextButton(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: () {
+              final l = weaponCfg.lightAttack;
+              _emitSliderConfig(
+                cfg.withWeapon(
+                  weaponCfg.copyWith(
+                    mediumAttack: weaponCfg.mediumAttack.copyWith(
+                      backSwing: l.backSwing * 1.25,
+                      forwardSwing: l.forwardSwing * 1.25,
+                      hit: l.hit * 1.25,
+                      returnPhase: l.returnPhase * 1.25,
+                      damage: l.damage * 1.25,
+                    ),
+                  ),
+                ),
+              );
+            },
+            child: const Text(
+              'Set 1.25x Light',
+              style: TextStyle(
+                color: Color(0xFFFDE047),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          onChanged: (updatedAtk) => _emitSliderConfig(
+            cfg.withWeapon(weaponCfg.copyWith(mediumAttack: updatedAtk)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _buildAttackEditorCard(
+          title: '${weaponCfg.type.label} — Strong Attack (Key L)',
           accent: const Color(0xFFF43F5E),
           atk: weaponCfg.strongAttack,
           headerTrailing: TextButton(
@@ -415,23 +455,23 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             onPressed: () {
-              final f = weaponCfg.fastAttack;
+              final l = weaponCfg.lightAttack;
               _emitSliderConfig(
                 cfg.withWeapon(
                   weaponCfg.copyWith(
                     strongAttack: weaponCfg.strongAttack.copyWith(
-                      backSwing: f.backSwing * 1.5,
-                      forwardSwing: f.forwardSwing * 1.5,
-                      hit: f.hit * 1.5,
-                      returnPhase: f.returnPhase * 1.5,
-                      damage: f.damage * 1.5,
+                      backSwing: l.backSwing * 1.5,
+                      forwardSwing: l.forwardSwing * 1.5,
+                      hit: l.hit * 1.5,
+                      returnPhase: l.returnPhase * 1.5,
+                      damage: l.damage * 1.5,
                     ),
                   ),
                 ),
               );
             },
             child: const Text(
-              'Set 1.5x Fast',
+              'Set 1.5x Light',
               style: TextStyle(
                 color: Color(0xFFFDA4AF),
                 fontSize: 10.5,

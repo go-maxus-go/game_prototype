@@ -117,19 +117,19 @@ void main() {
       );
 
       // Attack #1: clean timing into Hit -> combos into Attack #2
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       ctrl.update(0.24); // inside Hit
       expect(ctrl.phase, AttackPhase.hit);
       expect(ctrl.isComboEligibleInHitWindow, isTrue);
 
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       expect(ctrl.comboCount, 1);
       final expectedMult = 1.0 + cfg.combo.speedRate;
       expect(ctrl.speedMultiplier, closeTo(expectedMult, 1e-6));
       expect(ctrl.phase, AttackPhase.returnPhase);
       expect(
         ctrl.phaseDuration,
-        closeTo(cfg.sword.fastAttack.returnPhase / expectedMult, 1e-6),
+        closeTo(cfg.sword.lightAttack.returnPhase / expectedMult, 1e-6),
       );
       expect(hitLogs.last.category, HitLogCategory.combo);
 
@@ -145,7 +145,7 @@ void main() {
 
       // Press J early before Hit -> CANCELS attack, resets combo to 0 & 1.0x,
       // and restarts immediately in Back Swing from frame 0 (phaseProgress == 0)!
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       expect(ctrl.comboCount, 0);
       expect(ctrl.speedMultiplier, 1.0);
       expect(ctrl.phase, AttackPhase.backSwing);
@@ -165,14 +165,14 @@ void main() {
         onHitLog: hitLogs.add,
       );
 
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       ctrl.update(0.24); // Hit
-      ctrl.requestAttack(AttackKind.fast); // Combos into Return -> Attack #2
+      ctrl.requestAttack(AttackKind.light); // Combos into Return -> Attack #2
       expect(ctrl.comboCount, 1);
       expect(ctrl.phase, AttackPhase.returnPhase);
 
       // Mash J again during Return before Attack #2 Hit window -> cancels attack to frame 0!
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       expect(ctrl.comboCount, 0);
       expect(ctrl.speedMultiplier, 1.0);
       expect(ctrl.phase, AttackPhase.backSwing);
@@ -200,7 +200,7 @@ void main() {
         );
 
         // Attack #1 starts
-        ctrl.requestAttack(AttackKind.fast);
+        ctrl.requestAttack(AttackKind.light);
         expect(ctrl.phase, AttackPhase.backSwing);
 
         // Advance halfway through Back Swing
@@ -210,7 +210,7 @@ void main() {
         expect(progressBefore, closeTo(0.5, 0.05));
 
         // Press attack too early!
-        ctrl.requestAttack(AttackKind.fast);
+        ctrl.requestAttack(AttackKind.light);
 
         // Attack was NOT cancelled or restarted:
         expect(ctrl.phase, AttackPhase.backSwing);
@@ -233,7 +233,7 @@ void main() {
         expect(ctrl.isComboEligibleInHitWindow, isFalse);
 
         // Pressing attack during Hit cannot combo chain into Attack #2
-        ctrl.requestAttack(AttackKind.fast);
+        ctrl.requestAttack(AttackKind.light);
         expect(ctrl.comboCount, 0);
 
         // Attack finishes into Return phase
@@ -253,7 +253,7 @@ void main() {
       );
 
       // Attack #1: Sword Fast
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       expect(startedSwings.last.attackNumberInCombo, 1);
       expect(startedSwings.last.isSpecialThirdHit, isFalse);
 
@@ -286,7 +286,7 @@ void main() {
 
       // Switch to Spear (3) and combo into Attack #3 (#3 in combo -> SPECIAL!)
       ctrl.requestWeaponSwitch(WeaponType.spear);
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       expect(ctrl.comboCount, 2);
       expect(
         ctrl.speedMultiplier,
@@ -317,9 +317,9 @@ void main() {
       );
 
       // Attack #1 hits -> combo to Attack #2
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       ctrl.update(0.24);
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       expect(ctrl.comboCount, 1);
 
       // Attack #2 misses (deals no damage)
@@ -336,7 +336,7 @@ void main() {
       expect(ctrl.currentAttackDealtDamage, isFalse);
 
       // Pressing J during missed Hit does NOT combo; logs miss and resets speed to 1.0
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       expect(ctrl.comboCount, 0);
       expect(ctrl.speedMultiplier, 1.0);
       expect(hitLogs.last.category, HitLogCategory.miss);
@@ -352,9 +352,9 @@ void main() {
         onHitLog: hitLogs.add,
       );
 
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       ctrl.update(0.24);
-      ctrl.requestAttack(AttackKind.fast);
+      ctrl.requestAttack(AttackKind.light);
       expect(ctrl.comboCount, 1);
 
       // Let Attack #2 play all the way past Hit without pressing J/K
@@ -414,9 +414,21 @@ void main() {
       final reparsedModified = GameConfig.fromYamlString(modified.toYamlString());
       expect(reparsedModified.combo.cancelHitOnEarlyPress, isFalse);
       expect(
+        reparsed.sword.lightAttack.damage,
+        original.sword.lightAttack.damage,
+      );
+      expect(
+        reparsed.sword.mediumAttack.damage,
+        original.sword.mediumAttack.damage,
+      );
+      expect(
         reparsed.sword.strongAttack.damage,
         original.sword.strongAttack.damage,
       );
+      expect(reparsed.sword.combos.length, original.sword.combos.length);
+      expect(reparsed.sword.combos.first.sequenceCode, 'JJL');
+      expect(reparsed.hammer.combos.length, original.hammer.combos.length);
+      expect(reparsed.spear.combos.length, original.spear.combos.length);
       expect(
         reparsed.hammer.specialStunDurationSeconds,
         original.hammer.specialStunDurationSeconds,
@@ -428,6 +440,234 @@ void main() {
       expect(
         reparsed.battleRoom.spawnIntervalSeconds,
         original.battleRoom.spawnIntervalSeconds,
+      );
+    });
+  });
+
+  group('Medium attack (K) and weapon-specific combo moves & chaining', () {
+    /// Helper to step the combat controller to the next AttackPhase.hit
+    /// (automatically stepping through any Return/Back/Forward or auto-repeat bursts).
+    void advanceToComboEligibleHit(HeroCombatController ctrl) {
+      for (var i = 0; i < 400; i++) {
+        if (ctrl.isComboEligibleInHitWindow) return;
+        ctrl.update(0.01);
+      }
+      fail(
+        'Timed out waiting for combo-eligible Hit window (phase=${ctrl.phase}, '
+        'dealtDamage=${ctrl.currentAttackDealtDamage}, repeats=${ctrl.isInAutoRepeatBurst})',
+      );
+    }
+
+    test('Medium attack (K) has distinct balanced timing, damage, and dash between Light and Strong', () {
+      final cfg = GameConfig.defaults();
+      for (final weapon in [cfg.sword, cfg.hammer, cfg.spear]) {
+        expect(weapon.mediumAttack.damage, greaterThan(weapon.lightAttack.damage));
+        expect(weapon.mediumAttack.damage, lessThan(weapon.strongAttack.damage));
+        expect(
+          weapon.mediumAttack.totalDuration,
+          greaterThan(weapon.lightAttack.totalDuration),
+        );
+        expect(
+          weapon.mediumAttack.totalDuration,
+          lessThan(weapon.strongAttack.totalDuration),
+        );
+        expect(
+          weapon.mediumAttack.dashDistance,
+          greaterThan(weapon.lightAttack.dashDistance),
+        );
+        expect(
+          weapon.mediumAttack.dashDistance,
+          lessThan(weapon.strongAttack.dashDistance),
+        );
+      }
+    });
+
+    test('Sword JJL triggers Execution Slash with 2.0x Strong damage', () {
+      final cfg = GameConfig.defaults();
+      final startedSwings = <ActiveSwingSpec>[];
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => true,
+        onUpdateHitPhase: (_) => true,
+        onSwingStarted: startedSwings.add,
+      );
+
+      // J -> J -> L
+      ctrl.requestAttack(AttackKind.light);
+      advanceToComboEligibleHit(ctrl);
+      ctrl.requestAttack(AttackKind.light);
+      advanceToComboEligibleHit(ctrl);
+      ctrl.requestAttack(AttackKind.strong);
+      advanceToComboEligibleHit(ctrl);
+
+      final finisher = startedSwings.last;
+      expect(finisher.kind, AttackKind.strong);
+      expect(finisher.comboMove?.name, 'Execution Slash');
+      expect(finisher.comboMove?.sequenceCode, 'JJL');
+      expect(
+        finisher.damage,
+        closeTo(cfg.sword.strongAttack.damage * 2.0, 1e-5),
+      );
+      // Buffer is consumed after triggering so player can immediately start another combo!
+      expect(ctrl.comboSequenceBuffer, isEmpty);
+    });
+
+    test('Sword LKJJJ triggers Whirlwind Flurry and repeats final strike 3x rapidly with 360° spin', () {
+      final cfg = GameConfig.defaults();
+      final startedSwings = <ActiveSwingSpec>[];
+      final hitSwings = <ActiveSwingSpec>[];
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (spec) {
+          hitSwings.add(spec);
+          return true;
+        },
+        onUpdateHitPhase: (_) => true,
+        onSwingStarted: startedSwings.add,
+      );
+
+      // L -> K -> J -> J -> J
+      final seq = [
+        AttackKind.strong,
+        AttackKind.medium,
+        AttackKind.light,
+        AttackKind.light,
+        AttackKind.light,
+      ];
+      ctrl.requestAttack(seq[0]);
+      for (var i = 1; i < seq.length; i++) {
+        advanceToComboEligibleHit(ctrl);
+        ctrl.requestAttack(seq[i]);
+      }
+
+      // Advance until the 3rd spin reaches its combo-eligible Hit window!
+      advanceToComboEligibleHit(ctrl);
+
+      final flurrySwings = startedSwings
+          .where((s) => s.comboMove?.sequenceCode == 'LKJJJ')
+          .toList();
+      expect(flurrySwings.length, 3);
+      expect(flurrySwings.map((s) => s.repeatIndex).toList(), [1, 2, 3]);
+      expect(flurrySwings.every((s) => s.repeatTotal == 3), isTrue);
+      expect(flurrySwings.every((s) => s.is360Spin), isTrue);
+      // Each repeat has a unique swingId so targets get struck 3 separate times!
+      expect(flurrySwings.map((s) => s.swingId).toSet().length, 3);
+
+      final flurryHits = hitSwings
+          .where((s) => s.comboMove?.sequenceCode == 'LKJJJ')
+          .toList();
+      expect(flurryHits.length, 3);
+    });
+
+    test('Chaining combos back-to-back (JJLLKJJJ) triggers 2 combos in one continuous accelerating chain', () {
+      final cfg = GameConfig.defaults();
+      final startedSwings = <ActiveSwingSpec>[];
+      final hitLogs = <HitLogEntry>[];
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => true,
+        onUpdateHitPhase: (_) => true,
+        onSwingStarted: startedSwings.add,
+        onHitLog: hitLogs.add,
+      );
+
+      // J J L L K J J J (8 attacks: JJL followed immediately by LKJJJ!)
+      const chain = [
+        AttackKind.light, // 1: J
+        AttackKind.light, // 2: J
+        AttackKind.strong, // 3: L -> Execution Slash (JJL)
+        AttackKind.strong, // 4: L
+        AttackKind.medium, // 5: K
+        AttackKind.light, // 6: J
+        AttackKind.light, // 7: J
+        AttackKind.light, // 8: J -> Whirlwind Flurry (LKJJJ) x3 spins
+      ];
+
+      final recordedMultipliers = <double>[];
+      ctrl.requestAttack(chain[0]);
+      recordedMultipliers.add(ctrl.speedMultiplier);
+
+      for (var i = 1; i < chain.length; i++) {
+        advanceToComboEligibleHit(ctrl);
+        ctrl.requestAttack(chain[i]);
+        recordedMultipliers.add(ctrl.speedMultiplier);
+      }
+
+      // Let the 3-spin Whirlwind Flurry finish onto Spin 3's Hit window
+      advanceToComboEligibleHit(ctrl);
+
+      // Combo count incremented across all 8 inputs without dropping!
+      expect(ctrl.comboCount, 7);
+      // Speed multiplier increased monotonically on every single combo press
+      for (var i = 1; i < recordedMultipliers.length; i++) {
+        expect(recordedMultipliers[i], greaterThan(recordedMultipliers[i - 1]));
+      }
+      expect(
+        ctrl.speedMultiplier,
+        closeTo(math.pow(1.0 + cfg.combo.speedRate, 7).toDouble(), 1e-5),
+      );
+
+      // Both combos fired in sequence: JJL (1 swing) + LKJJJ (3 spin swings)!
+      final jjlSwings = startedSwings
+          .where((s) => s.comboMove?.sequenceCode == 'JJL')
+          .toList();
+      final lkjjjSwings = startedSwings
+          .where((s) => s.comboMove?.sequenceCode == 'LKJJJ')
+          .toList();
+      expect(jjlSwings.length, 1);
+      expect(
+        jjlSwings.first.damage,
+        closeTo(cfg.sword.strongAttack.damage * 2.0, 1e-5),
+      );
+      expect(lkjjjSwings.length, 3);
+      expect(lkjjjSwings.every((s) => s.is360Spin), isTrue);
+    });
+
+    test('Hammer and Spear combos trigger their signature stun, range, knockback, and multi-hit effects', () {
+      final cfg = GameConfig.defaults();
+      final startedSwings = <ActiveSwingSpec>[];
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => true,
+        onUpdateHitPhase: (_) => true,
+        onSwingStarted: startedSwings.add,
+      );
+
+      // Hammer: KKL -> Skullcrusher (2.1x damage + 2.0s stun)
+      ctrl.requestWeaponSwitch(WeaponType.hammer);
+      ctrl.requestAttack(AttackKind.medium);
+      advanceToComboEligibleHit(ctrl);
+      ctrl.requestAttack(AttackKind.medium);
+      advanceToComboEligibleHit(ctrl);
+      ctrl.requestAttack(AttackKind.strong);
+      advanceToComboEligibleHit(ctrl);
+
+      expect(startedSwings.last.comboMove?.name, 'Skullcrusher');
+      expect(
+        startedSwings.last.damage,
+        closeTo(cfg.hammer.strongAttack.damage * 2.1, 1e-5),
+      );
+      expect(startedSwings.last.stunDurationSeconds, closeTo(2.0, 1e-5));
+
+      // Switch to Spear mid-combo: sequence resets cleanly, then JKL -> Dragon Fang!
+      ctrl.requestWeaponSwitch(WeaponType.spear);
+      ctrl.requestAttack(AttackKind.light); // 1: J (Spear)
+      advanceToComboEligibleHit(ctrl);
+      ctrl.requestAttack(AttackKind.medium); // 2: K (Spear)
+      advanceToComboEligibleHit(ctrl);
+      ctrl.requestAttack(AttackKind.strong); // 3: L (Spear) -> Dragon Fang
+      advanceToComboEligibleHit(ctrl);
+
+      expect(startedSwings.last.weapon, WeaponType.spear);
+      expect(startedSwings.last.comboMove?.name, 'Dragon Fang');
+      expect(
+        startedSwings.last.damage,
+        closeTo(cfg.spear.strongAttack.damage * 2.0, 1e-5),
+      );
+      expect(startedSwings.last.knockbackDistance, closeTo(120.0, 1e-5));
+      expect(
+        startedSwings.last.range,
+        closeTo(cfg.spear.range * 1.6, 1e-5),
       );
     });
   });
@@ -634,25 +874,25 @@ void main() {
         combat: combat,
       );
 
-      combat.requestAttack(AttackKind.fast);
+      combat.requestAttack(AttackKind.light);
       expect(combat.phase, AttackPhase.backSwing);
       // Back swing must NOT trigger swing or hit SFX yet
-      hero.stepHero(cfg.sword.fastAttack.backSwing * 0.5, heldWasd: null);
+      hero.stepHero(cfg.sword.lightAttack.backSwing * 0.5, heldWasd: null);
       expect(audio.swingDurations, isEmpty);
       expect(audio.hitCount, 0);
 
       // Cross into forwardSwing -> swing.mp3 plays for exact forwardSwing duration
-      hero.stepHero(cfg.sword.fastAttack.backSwing * 0.6, heldWasd: null);
+      hero.stepHero(cfg.sword.lightAttack.backSwing * 0.6, heldWasd: null);
       expect(combat.phase, AttackPhase.forwardSwing);
       expect(audio.swingDurations.length, 1);
       expect(
         audio.swingDurations.single,
-        closeTo(cfg.sword.fastAttack.forwardSwing, 1e-6),
+        closeTo(cfg.sword.lightAttack.forwardSwing, 1e-6),
       );
       expect(audio.hitCount, 0);
 
       // Cross into Hit -> both targets struck, hit.mp3 plays ONCE for this swing
-      hero.stepHero(cfg.sword.fastAttack.forwardSwing + 0.01, heldWasd: null);
+      hero.stepHero(cfg.sword.lightAttack.forwardSwing + 0.01, heldWasd: null);
       expect(combat.phase, AttackPhase.hit);
       expect(audio.hitCount, 1);
       expect((targets[0] as _MockCombatTarget).totalDamage, greaterThan(0));
@@ -678,7 +918,7 @@ void main() {
         combat: combat,
       );
 
-      combat.requestAttack(AttackKind.fast);
+      combat.requestAttack(AttackKind.light);
       // Step through entire swing cleanly
       for (var i = 0; i < 40; i++) {
         hero.stepHero(0.02, heldWasd: null);
@@ -687,7 +927,7 @@ void main() {
       expect(audio.swingDurations.length, 1);
       expect(
         audio.swingDurations.single,
-        closeTo(cfg.sword.fastAttack.forwardSwing, 1e-6),
+        closeTo(cfg.sword.lightAttack.forwardSwing, 1e-6),
       );
       expect(audio.hitCount, 0);
     });
@@ -709,13 +949,13 @@ void main() {
       // 1. Slow configured forwardSwing (0.55s)
       cfg = cfg.copyWith(
         sword: cfg.sword.copyWith(
-          fastAttack: cfg.sword.fastAttack.copyWith(forwardSwing: 0.55),
+          lightAttack: cfg.sword.lightAttack.copyWith(forwardSwing: 0.55),
         ),
       );
       combat.updateConfig(cfg);
 
-      combat.requestAttack(AttackKind.fast);
-      hero.stepHero(cfg.sword.fastAttack.backSwing + 0.01, heldWasd: null);
+      combat.requestAttack(AttackKind.light);
+      hero.stepHero(cfg.sword.lightAttack.backSwing + 0.01, heldWasd: null);
       expect(combat.phase, AttackPhase.forwardSwing);
       expect(audio.swingDurations.last, closeTo(0.55, 1e-6));
 
@@ -724,7 +964,7 @@ void main() {
       expect(combat.phase, AttackPhase.hit);
       expect(audio.hitCount, 1);
 
-      combat.requestAttack(AttackKind.fast);
+      combat.requestAttack(AttackKind.light);
       expect(combat.comboCount, 1);
       final comboMult = 1.0 + cfg.combo.speedRate;
 
@@ -744,13 +984,13 @@ void main() {
 
       cfg = cfg.copyWith(
         sword: cfg.sword.copyWith(
-          fastAttack: cfg.sword.fastAttack.copyWith(forwardSwing: 0.05),
+          lightAttack: cfg.sword.lightAttack.copyWith(forwardSwing: 0.05),
         ),
       );
       combat.updateConfig(cfg);
 
-      combat.requestAttack(AttackKind.fast);
-      hero.stepHero(cfg.sword.fastAttack.backSwing + 0.005, heldWasd: null);
+      combat.requestAttack(AttackKind.light);
+      hero.stepHero(cfg.sword.lightAttack.backSwing + 0.005, heldWasd: null);
       expect(combat.phase, AttackPhase.forwardSwing);
       expect(audio.swingDurations.length, 3);
       expect(audio.swingDurations.last, closeTo(0.05, 1e-6));
@@ -771,6 +1011,27 @@ void main() {
       tester.view.physicalSize = viewSize;
       tester.view.devicePixelRatio = 1.0;
 
+      // 1) Practice room HUD with config closed -> Weapon Combos panel visible!
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GameHudOverlay(
+              game: game,
+              isConfigOpen: false,
+              onToggleConfig: () {},
+              onRestoreGameFocus: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('[J] Light'), findsOneWidget);
+      expect(find.text('[K] Medium'), findsOneWidget);
+      expect(find.text('[L] Strong'), findsOneWidget);
+      expect(find.text('Execution Slash'), findsOneWidget);
+      expect(find.text('Whirlwind Flurry'), findsOneWidget);
+
+      // 2) Practice room HUD with config open -> Quick Tune & YAML tabs cleanly laid out
       var open = true;
       await tester.pumpWidget(
         MaterialApp(

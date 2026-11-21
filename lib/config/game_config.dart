@@ -1,9 +1,9 @@
 import 'package:yaml/yaml.dart';
 
 enum WeaponType {
-  sword('Sword', '1', 'Wide arc • 3rd combo: 360° Whirlwind'),
-  hammer('Hammer', '2', 'Heavy smash • 3rd combo: Ground Stun'),
-  spear('Spear', '3', 'Long reach • 3rd combo: Piercing Pushback');
+  sword('Sword', '1', 'Wide arc • Combos: JJL, JKJL, LKJJJ'),
+  hammer('Hammer', '2', 'Heavy smash • Combos: KKL, JKLK, LKJKL'),
+  spear('Spear', '3', 'Long reach • Combos: JKL, KJJL, LJJJK');
 
   const WeaponType(this.label, this.keyLabel, this.summary);
   final String label;
@@ -12,11 +12,168 @@ enum WeaponType {
 }
 
 enum AttackKind {
-  fast('Fast (J)'),
-  strong('Strong (K)');
+  light('Light (J)', 'J', 'Light'),
+  medium('Medium (K)', 'K', 'Medium'),
+  strong('Strong (L)', 'L', 'Strong');
 
-  const AttackKind(this.label);
+  const AttackKind(this.label, this.keyChar, this.shortName);
   final String label;
+  final String keyChar;
+  final String shortName;
+
+  static AttackKind? fromKeyChar(String ch) {
+    switch (ch.trim().toUpperCase()) {
+      case 'J':
+        return AttackKind.light;
+      case 'K':
+        return AttackKind.medium;
+      case 'L':
+        return AttackKind.strong;
+      default:
+        return null;
+    }
+  }
+}
+
+class WeaponComboMove {
+  const WeaponComboMove({
+    required this.name,
+    required this.sequence,
+    required this.description,
+    this.damageMultiplier = 1.0,
+    this.rangeMultiplier = 1.0,
+    this.angleDegreesOverride,
+    this.is360Spin = false,
+    this.stunDurationSeconds = 0.0,
+    this.knockbackDistance = 0.0,
+    this.dashDistanceMultiplier = 1.0,
+    this.repeatCount = 1,
+    this.repeatSpeedMultiplier = 2.0,
+  });
+
+  final String name;
+  final List<AttackKind> sequence;
+  final String description;
+  final double damageMultiplier;
+  final double rangeMultiplier;
+  final double? angleDegreesOverride;
+  final bool is360Spin;
+  final double stunDurationSeconds;
+  final double knockbackDistance;
+  final double dashDistanceMultiplier;
+  final int repeatCount;
+  final double repeatSpeedMultiplier;
+
+  String get sequenceCode => sequence.map((k) => k.keyChar).join();
+
+  static List<AttackKind> parseSequence(String raw) {
+    final result = <AttackKind>[];
+    for (var i = 0; i < raw.length; i++) {
+      final kind = AttackKind.fromKeyChar(raw[i]);
+      if (kind != null) {
+        result.add(kind);
+      }
+    }
+    return result;
+  }
+
+  factory WeaponComboMove.fromMap(Map<dynamic, dynamic> map) {
+    final seqStr = (map['sequence'] ?? '').toString();
+    final seq = parseSequence(seqStr);
+    if (seq.length < 2) {
+      throw FormatException(
+        'Combo sequence "$seqStr" must contain at least 2 valid attack keys (J/K/L).',
+      );
+    }
+    final rawAngle = map['angleDegreesOverride'];
+    double? angleOverride;
+    if (rawAngle != null) {
+      angleOverride = _readDouble(
+        map,
+        'angleDegreesOverride',
+        180.0,
+        min: 10.0,
+        max: 360.0,
+      );
+    }
+    return WeaponComboMove(
+      name: (map['name'] ?? seq.map((k) => k.keyChar).join()).toString(),
+      sequence: List<AttackKind>.unmodifiable(seq),
+      description: (map['description'] ?? 'Combo finisher').toString(),
+      damageMultiplier: _readDouble(
+        map,
+        'damageMultiplier',
+        1.0,
+        min: 0.1,
+        max: 10.0,
+      ),
+      rangeMultiplier: _readDouble(
+        map,
+        'rangeMultiplier',
+        1.0,
+        min: 0.5,
+        max: 4.0,
+      ),
+      angleDegreesOverride: angleOverride,
+      is360Spin: _readBool(map, 'is360Spin', false),
+      stunDurationSeconds: _readDouble(
+        map,
+        'stunDurationSeconds',
+        0.0,
+        min: 0.0,
+        max: 10.0,
+      ),
+      knockbackDistance: _readDouble(
+        map,
+        'knockbackDistance',
+        0.0,
+        min: 0.0,
+        max: 500.0,
+      ),
+      dashDistanceMultiplier: _readDouble(
+        map,
+        'dashDistanceMultiplier',
+        1.0,
+        min: 0.5,
+        max: 4.0,
+      ),
+      repeatCount: _readInt(map, 'repeatCount', 1, min: 1, max: 6),
+      repeatSpeedMultiplier: _readDouble(
+        map,
+        'repeatSpeedMultiplier',
+        2.0,
+        min: 1.0,
+        max: 5.0,
+      ),
+    );
+  }
+
+  String toYamlBlock(String indent) {
+    final safeDesc = description.replaceAll('"', r'\"');
+    final safeName = name.replaceAll('"', r'\"');
+    final lines = <String>[
+      '$indent- name: "$safeName"',
+      '$indent  sequence: "$sequenceCode"',
+      '$indent  description: "$safeDesc"',
+      '$indent  damageMultiplier: ${_fmt(damageMultiplier)}',
+      if ((rangeMultiplier - 1.0).abs() > 1e-4)
+        '$indent  rangeMultiplier: ${_fmt(rangeMultiplier)}',
+      if (angleDegreesOverride != null)
+        '$indent  angleDegreesOverride: ${_fmt(angleDegreesOverride!)}',
+      if (is360Spin) '$indent  is360Spin: true',
+      if (stunDurationSeconds > 0)
+        '$indent  stunDurationSeconds: ${_fmt(stunDurationSeconds)}',
+      if (knockbackDistance > 0)
+        '$indent  knockbackDistance: ${_fmt(knockbackDistance)}',
+      if ((dashDistanceMultiplier - 1.0).abs() > 1e-4)
+        '$indent  dashDistanceMultiplier: ${_fmt(dashDistanceMultiplier)}',
+      if (repeatCount > 1) ...[
+        '$indent  repeatCount: $repeatCount',
+        '$indent  repeatSpeedMultiplier: ${_fmt(repeatSpeedMultiplier)}',
+      ],
+    ];
+    return lines.join('\n');
+  }
 }
 
 enum RoomType {
@@ -111,9 +268,11 @@ class WeaponConfig {
     required this.type,
     required this.range,
     required this.angleDegrees,
-    required this.fastAttack,
+    required this.lightAttack,
+    required this.mediumAttack,
     required this.strongAttack,
     required this.specialDamageMultiplier,
+    this.combos = const [],
     this.specialSpinRange = 120.0,
     this.specialStunDurationSeconds = 1.8,
     this.specialStunRangeMultiplier = 1.25,
@@ -124,9 +283,11 @@ class WeaponConfig {
   final WeaponType type;
   final double range;
   final double angleDegrees;
-  final AttackPhaseConfig fastAttack;
+  final AttackPhaseConfig lightAttack;
+  final AttackPhaseConfig mediumAttack;
   final AttackPhaseConfig strongAttack;
   final double specialDamageMultiplier;
+  final List<WeaponComboMove> combos;
 
   // Sword 3rd-hit special
   final double specialSpinRange;
@@ -139,15 +300,25 @@ class WeaponConfig {
   final double specialRangeMultiplier;
   final double specialKnockbackDistance;
 
-  AttackPhaseConfig attackFor(AttackKind kind) =>
-      kind == AttackKind.fast ? fastAttack : strongAttack;
+  AttackPhaseConfig attackFor(AttackKind kind) {
+    switch (kind) {
+      case AttackKind.light:
+        return lightAttack;
+      case AttackKind.medium:
+        return mediumAttack;
+      case AttackKind.strong:
+        return strongAttack;
+    }
+  }
 
   WeaponConfig copyWith({
     double? range,
     double? angleDegrees,
-    AttackPhaseConfig? fastAttack,
+    AttackPhaseConfig? lightAttack,
+    AttackPhaseConfig? mediumAttack,
     AttackPhaseConfig? strongAttack,
     double? specialDamageMultiplier,
+    List<WeaponComboMove>? combos,
     double? specialSpinRange,
     double? specialStunDurationSeconds,
     double? specialStunRangeMultiplier,
@@ -158,12 +329,14 @@ class WeaponConfig {
       type: type,
       range: _clampMin(range ?? this.range, 15.0),
       angleDegrees: (angleDegrees ?? this.angleDegrees).clamp(5.0, 360.0),
-      fastAttack: fastAttack ?? this.fastAttack,
+      lightAttack: lightAttack ?? this.lightAttack,
+      mediumAttack: mediumAttack ?? this.mediumAttack,
       strongAttack: strongAttack ?? this.strongAttack,
       specialDamageMultiplier: _clampMin(
         specialDamageMultiplier ?? this.specialDamageMultiplier,
         0.1,
       ),
+      combos: combos ?? this.combos,
       specialSpinRange: _clampMin(
         specialSpinRange ?? this.specialSpinRange,
         20.0,
@@ -193,6 +366,20 @@ class WeaponConfig {
     WeaponConfig fallback,
   ) {
     if (map == null) return fallback;
+    List<WeaponComboMove> parsedCombos = fallback.combos;
+    final rawCombos = map['combos'];
+    if (rawCombos is List) {
+      final list = <WeaponComboMove>[];
+      for (final item in rawCombos) {
+        final itemMap = _asMap(item);
+        if (itemMap != null) {
+          list.add(WeaponComboMove.fromMap(itemMap));
+        }
+      }
+      if (list.isNotEmpty) {
+        parsedCombos = List<WeaponComboMove>.unmodifiable(list);
+      }
+    }
     return WeaponConfig(
       type: type,
       range: _readDouble(map, 'range', fallback.range, min: 15.0),
@@ -239,14 +426,19 @@ class WeaponConfig {
         fallback.specialKnockbackDistance,
         min: 0.0,
       ),
-      fastAttack: AttackPhaseConfig.fromMap(
-        _asMap(map['fastAttack']),
-        fallback.fastAttack,
+      lightAttack: AttackPhaseConfig.fromMap(
+        _asMap(map['lightAttack'] ?? map['fastAttack']),
+        fallback.lightAttack,
+      ),
+      mediumAttack: AttackPhaseConfig.fromMap(
+        _asMap(map['mediumAttack']),
+        fallback.mediumAttack,
       ),
       strongAttack: AttackPhaseConfig.fromMap(
         _asMap(map['strongAttack']),
         fallback.strongAttack,
       ),
+      combos: parsedCombos,
     );
   }
 
@@ -265,10 +457,16 @@ class WeaponConfig {
         '${indent}specialKnockbackDistance: ${_fmt(specialKnockbackDistance)}',
       ],
       '${indent}specialDamageMultiplier: ${_fmt(specialDamageMultiplier)}',
-      '${indent}fastAttack:',
-      fastAttack.toYamlBlock('$indent  '),
+      '${indent}lightAttack:',
+      lightAttack.toYamlBlock('$indent  '),
+      '${indent}mediumAttack:',
+      mediumAttack.toYamlBlock('$indent  '),
       '${indent}strongAttack:',
       strongAttack.toYamlBlock('$indent  '),
+      if (combos.isNotEmpty) ...[
+        '${indent}combos:',
+        for (final c in combos) c.toYamlBlock('$indent  '),
+      ],
     ];
     return lines.join('\n');
   }
@@ -860,13 +1058,21 @@ class GameConfig {
         angleDegrees: 135.0,
         specialSpinRange: 120.0,
         specialDamageMultiplier: 1.35,
-        fastAttack: AttackPhaseConfig(
+        lightAttack: AttackPhaseConfig(
           backSwing: 0.12,
           forwardSwing: 0.10,
           hit: 0.17,
           returnPhase: 0.14,
           damage: 26.0,
           dashDistance: 95.0,
+        ),
+        mediumAttack: AttackPhaseConfig(
+          backSwing: 0.15,
+          forwardSwing: 0.125,
+          hit: 0.21,
+          returnPhase: 0.175,
+          damage: 33.0,
+          dashDistance: 150.0,
         ),
         strongAttack: AttackPhaseConfig(
           backSwing: 0.18,
@@ -876,6 +1082,44 @@ class GameConfig {
           damage: 39.0,
           dashDistance: 215.0,
         ),
+        combos: [
+          WeaponComboMove(
+            name: 'Execution Slash',
+            sequence: [AttackKind.light, AttackKind.light, AttackKind.strong],
+            description: 'Final Strong (L) deals 2.0x damage',
+            damageMultiplier: 2.0,
+          ),
+          WeaponComboMove(
+            name: 'Tempest Cleave',
+            sequence: [
+              AttackKind.light,
+              AttackKind.medium,
+              AttackKind.light,
+              AttackKind.strong,
+            ],
+            description: '240° sweeping arc, 1.45x range, 1.5x DMG + knockback',
+            damageMultiplier: 1.5,
+            rangeMultiplier: 1.45,
+            angleDegreesOverride: 240.0,
+            knockbackDistance: 65.0,
+          ),
+          WeaponComboMove(
+            name: 'Whirlwind Flurry',
+            sequence: [
+              AttackKind.strong,
+              AttackKind.medium,
+              AttackKind.light,
+              AttackKind.light,
+              AttackKind.light,
+            ],
+            description: 'Rapidly repeats final strike 3x in a row with 360° spin',
+            damageMultiplier: 1.15,
+            rangeMultiplier: 1.25,
+            is360Spin: true,
+            repeatCount: 3,
+            repeatSpeedMultiplier: 2.1,
+          ),
+        ],
       ),
       hammer: WeaponConfig(
         type: WeaponType.hammer,
@@ -884,13 +1128,21 @@ class GameConfig {
         specialStunDurationSeconds: 1.8,
         specialStunRangeMultiplier: 1.25,
         specialDamageMultiplier: 1.4,
-        fastAttack: AttackPhaseConfig(
+        lightAttack: AttackPhaseConfig(
           backSwing: 0.20,
           forwardSwing: 0.15,
           hit: 0.19,
           returnPhase: 0.22,
           damage: 38.0,
           dashDistance: 85.0,
+        ),
+        mediumAttack: AttackPhaseConfig(
+          backSwing: 0.25,
+          forwardSwing: 0.185,
+          hit: 0.235,
+          returnPhase: 0.275,
+          damage: 48.0,
+          dashDistance: 140.0,
         ),
         strongAttack: AttackPhaseConfig(
           backSwing: 0.30,
@@ -900,6 +1152,52 @@ class GameConfig {
           damage: 57.0,
           dashDistance: 195.0,
         ),
+        combos: [
+          WeaponComboMove(
+            name: 'Skullcrusher',
+            sequence: [
+              AttackKind.medium,
+              AttackKind.medium,
+              AttackKind.strong,
+            ],
+            description: 'Final Strong (L) deals 2.1x DMG & stuns for 2.0s',
+            damageMultiplier: 2.1,
+            rangeMultiplier: 1.2,
+            stunDurationSeconds: 2.0,
+          ),
+          WeaponComboMove(
+            name: 'Tremor Quake',
+            sequence: [
+              AttackKind.light,
+              AttackKind.medium,
+              AttackKind.strong,
+              AttackKind.medium,
+            ],
+            description: '360° ground quake, 1.5x range, 1.6x DMG, 2.2s stun',
+            damageMultiplier: 1.6,
+            rangeMultiplier: 1.5,
+            is360Spin: true,
+            stunDurationSeconds: 2.2,
+            knockbackDistance: 80.0,
+          ),
+          WeaponComboMove(
+            name: "Titan's Rampage",
+            sequence: [
+              AttackKind.strong,
+              AttackKind.medium,
+              AttackKind.light,
+              AttackKind.medium,
+              AttackKind.strong,
+            ],
+            description: 'Rapidly slams 2x in a row (1.75x DMG each, 2.5s stun)',
+            damageMultiplier: 1.75,
+            rangeMultiplier: 1.4,
+            stunDurationSeconds: 2.5,
+            knockbackDistance: 100.0,
+            repeatCount: 2,
+            repeatSpeedMultiplier: 1.85,
+          ),
+        ],
       ),
       spear: WeaponConfig(
         type: WeaponType.spear,
@@ -908,13 +1206,21 @@ class GameConfig {
         specialRangeMultiplier: 1.40,
         specialKnockbackDistance: 95.0,
         specialDamageMultiplier: 1.30,
-        fastAttack: AttackPhaseConfig(
+        lightAttack: AttackPhaseConfig(
           backSwing: 0.11,
           forwardSwing: 0.09,
           hit: 0.16,
           returnPhase: 0.13,
           damage: 24.0,
           dashDistance: 110.0,
+        ),
+        mediumAttack: AttackPhaseConfig(
+          backSwing: 0.135,
+          forwardSwing: 0.11,
+          hit: 0.20,
+          returnPhase: 0.16,
+          damage: 30.0,
+          dashDistance: 175.0,
         ),
         strongAttack: AttackPhaseConfig(
           backSwing: 0.165,
@@ -924,6 +1230,47 @@ class GameConfig {
           damage: 36.0,
           dashDistance: 245.0,
         ),
+        combos: [
+          WeaponComboMove(
+            name: 'Dragon Fang',
+            sequence: [AttackKind.light, AttackKind.medium, AttackKind.strong],
+            description: 'Final Strong (L) deals 2.0x DMG, 1.6x range & launches',
+            damageMultiplier: 2.0,
+            rangeMultiplier: 1.6,
+            knockbackDistance: 120.0,
+          ),
+          WeaponComboMove(
+            name: 'Impaling Surge',
+            sequence: [
+              AttackKind.medium,
+              AttackKind.light,
+              AttackKind.light,
+              AttackKind.strong,
+            ],
+            description: '1.6x dash surge, 1.55x range, 1.7x DMG + 1.2s stun',
+            damageMultiplier: 1.7,
+            rangeMultiplier: 1.55,
+            dashDistanceMultiplier: 1.6,
+            knockbackDistance: 150.0,
+            stunDurationSeconds: 1.2,
+          ),
+          WeaponComboMove(
+            name: 'Phantom Barrage',
+            sequence: [
+              AttackKind.strong,
+              AttackKind.light,
+              AttackKind.light,
+              AttackKind.light,
+              AttackKind.medium,
+            ],
+            description: 'Rapidly thrusts 3x in a row (1.35x range, pushback)',
+            damageMultiplier: 1.15,
+            rangeMultiplier: 1.35,
+            knockbackDistance: 50.0,
+            repeatCount: 3,
+            repeatSpeedMultiplier: 2.2,
+          ),
+        ],
       ),
       trainingRoom: TrainingRoomConfig(
         width: 1280.0,

@@ -41,6 +41,10 @@ class HudSnapshot {
     required this.speedMultiplier,
     required this.currentSwingDealtDamage,
     required this.nextComboIsSpecial,
+    required this.comboSequence,
+    required this.lastTriggeredComboMove,
+    required this.activeRepeatIndex,
+    required this.activeRepeatTotal,
     required this.feedback,
     required this.hitLogs,
     required this.dummyHp,
@@ -74,6 +78,10 @@ class HudSnapshot {
   final double speedMultiplier;
   final bool currentSwingDealtDamage;
   final bool nextComboIsSpecial;
+  final List<AttackKind> comboSequence;
+  final WeaponComboMove? lastTriggeredComboMove;
+  final int activeRepeatIndex;
+  final int activeRepeatTotal;
   final CombatFeedback feedback;
   final List<HitLogEntry> hitLogs;
 
@@ -708,11 +716,16 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
     if (event is KeyDownEvent && isReady) {
       if (phys == PhysicalKeyboardKey.keyJ || log == LogicalKeyboardKey.keyJ) {
-        combat.requestAttack(AttackKind.fast, heldWasd: _currentHeldWasd);
+        combat.requestAttack(AttackKind.light, heldWasd: _currentHeldWasd);
         _pushHud(force: true);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyK || log == LogicalKeyboardKey.keyK) {
+        combat.requestAttack(AttackKind.medium, heldWasd: _currentHeldWasd);
+        _pushHud(force: true);
+        return KeyEventResult.handled;
+      }
+      if (phys == PhysicalKeyboardKey.keyL || log == LogicalKeyboardKey.keyL) {
         combat.requestAttack(AttackKind.strong, heldWasd: _currentHeldWasd);
         _pushHud(force: true);
         return KeyEventResult.handled;
@@ -803,6 +816,9 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       combat.phase,
       combat.comboCount,
       combat.isComboEligibleInHitWindow,
+      combat.displayComboSequence.length,
+      combat.lastTriggeredComboMove?.sequenceCode,
+      combat.activeSwing?.repeatIndex,
       combat.lastFeedback,
       _trainingHitLogs.length,
       _battleKills,
@@ -837,7 +853,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         activeWeapon: WeaponType.sword,
         pendingWeapon: null,
         phase: AttackPhase.idle,
-        attackKind: AttackKind.fast,
+        attackKind: AttackKind.light,
         phaseProgress: 0,
         totalSwingProgress: 0,
         backDuration: 0.12,
@@ -848,6 +864,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         speedMultiplier: 1.0,
         currentSwingDealtDamage: false,
         nextComboIsSpecial: false,
+        comboSequence: const [],
+        lastTriggeredComboMove: null,
+        activeRepeatIndex: 1,
+        activeRepeatTotal: 1,
         feedback: CombatFeedback.none,
         hitLogs: const [],
         dummyHp: 5000,
@@ -890,8 +910,16 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       comboCount: combat.comboCount,
       speedMultiplier: combat.speedMultiplier,
       currentSwingDealtDamage:
-          combat.currentAttackDealtDamage && !combat.comboWindowLockedOut,
+          combat.currentAttackDealtDamage &&
+          !combat.comboWindowLockedOut &&
+          !combat.isInAutoRepeatBurst,
       nextComboIsSpecial: nextIsSpecial,
+      comboSequence: combat.displayComboSequence,
+      lastTriggeredComboMove: combat.lastTriggeredComboTimer > 0
+          ? combat.lastTriggeredComboMove
+          : null,
+      activeRepeatIndex: combat.activeSwing?.repeatIndex ?? 1,
+      activeRepeatTotal: combat.activeSwing?.repeatTotal ?? 1,
       feedback: combat.lastFeedback,
       hitLogs: List.unmodifiable(_trainingHitLogs),
       dummyHp: _dummy?.hp ?? _config.trainingRoom.dummyHp,

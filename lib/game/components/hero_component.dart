@@ -98,10 +98,11 @@ class HeroComponent extends PositionComponent {
   void _handleFeedback(CombatFeedback feedback, int comboCount) {
     switch (feedback) {
       case CombatFeedback.tooEarlyComboDropped:
+        final cancelled = configGetter().combo.cancelHitOnEarlyPress;
         parent?.add(
           FloatingTextComponent(
             worldPos: position + Vector2(0, -70),
-            text: 'TOO EARLY (CANCELLED)',
+            text: cancelled ? 'TOO EARLY (CANCELLED)' : 'TOO EARLY (COMBO DROPPED)',
             color: const Color(0xFFF87171),
             fontSize: 13.5,
             duration: 0.70,
@@ -137,6 +138,7 @@ class HeroComponent extends PositionComponent {
             duration: 0.75,
           ),
         );
+      case CombatFeedback.comboMoveTriggered:
       case CombatFeedback.specialTriggered:
       case CombatFeedback.weaponSwitched:
       case CombatFeedback.none:
@@ -148,7 +150,21 @@ class HeroComponent extends PositionComponent {
     movement.cancelDashAndRun();
     movement.facing = swing.direction;
     _dashGhostCooldown = 0.0;
-    if (swing.isSpecialThirdHit) {
+    if (swing.comboMove != null) {
+      final move = swing.comboMove!;
+      final text = swing.repeatIndex == 1
+          ? '${move.name.toUpperCase()} (${move.sequenceCode})!'
+          : '${move.name.toUpperCase()} x${swing.repeatIndex}!';
+      parent?.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2(0, -90),
+          text: text,
+          color: const Color(0xFFFDE047),
+          fontSize: swing.repeatIndex == 1 ? 16.0 : 14.5,
+          duration: swing.repeatIndex == 1 ? 0.95 : 0.55,
+        ),
+      );
+    } else if (swing.isSpecialThirdHit) {
       final label = switch (swing.weapon) {
         WeaponType.sword => '360° WHIRLWIND!',
         WeaponType.hammer => 'SEISMIC STUN!',
@@ -176,13 +192,20 @@ class HeroComponent extends PositionComponent {
   }
 
   bool _handleEnterHitPhase(ActiveSwingSpec swing) {
-    // Spawn signature 3rd-combo special shockwave right as Hit begins!
-    if (swing.isSpecialThirdHit) {
-      final style = switch (swing.weapon) {
-        WeaponType.sword => ShockwaveStyle.swordWhirlwind,
-        WeaponType.hammer => ShockwaveStyle.hammerSlam,
-        WeaponType.spear => ShockwaveStyle.spearPierce,
-      };
+    // Spawn signature shockwave right as Hit begins on combo finishers & 3rd-hit specials!
+    if (swing.isEnhancedAttack) {
+      final ShockwaveStyle style;
+      if (swing.is360Spin && swing.weapon == WeaponType.hammer) {
+        style = ShockwaveStyle.hammerSlam;
+      } else if (swing.is360Spin) {
+        style = ShockwaveStyle.swordWhirlwind;
+      } else {
+        style = switch (swing.weapon) {
+          WeaponType.sword => ShockwaveStyle.swordWhirlwind,
+          WeaponType.hammer => ShockwaveStyle.hammerSlam,
+          WeaponType.spear => ShockwaveStyle.spearPierce,
+        };
+      }
       parent?.add(
         SpecialAttackVfx(
           origin: position.clone(),
@@ -228,7 +251,7 @@ class HeroComponent extends PositionComponent {
         damage: swing.damage,
         stunSeconds: swing.stunDurationSeconds,
         knockbackVector: kbDir * swing.knockbackDistance,
-        isSpecial: swing.isSpecialThirdHit,
+        isSpecial: swing.isEnhancedAttack,
       );
       dealtAny = true;
     }
@@ -325,6 +348,7 @@ class HeroComponent extends PositionComponent {
       weapon: swing.weapon,
       kind: swing.kind,
       isSpecialThirdHit: swing.isSpecialThirdHit,
+      is360Spin: swing.is360Spin,
     );
     final img = sprites.knightImage(sheetEnum);
     final col = combat.currentKnightAttackFrame;
@@ -389,6 +413,7 @@ class HeroComponent extends PositionComponent {
           weapon: swing.weapon,
           kind: swing.kind,
           isSpecialThirdHit: swing.isSpecialThirdHit,
+          is360Spin: swing.is360Spin,
         ),
       );
       frameCol = combat.currentKnightAttackFrame;
@@ -430,7 +455,7 @@ class HeroComponent extends PositionComponent {
 
     // Compact overhead combo badge when chaining combos!
     if (combat.comboCount > 0) {
-      final isSpecialNow = combat.activeSwing?.isSpecialThirdHit ?? false;
+      final isSpecialNow = combat.activeSwing?.isEnhancedAttack ?? false;
       final badgeText =
           'x${combat.comboCount + 1} (${combat.speedMultiplier.toStringAsFixed(2)}x)';
       if (_comboBadgePainter == null ||
@@ -559,7 +584,7 @@ class HeroComponent extends PositionComponent {
         ..strokeCap = ui.StrokeCap.round
         ..strokeWidth = 3.5
         ..color =
-            (swing.isSpecialThirdHit
+            (swing.isEnhancedAttack
                     ? const Color(0xFFFDE047)
                     : const Color(0xFFFFFFFF))
                 .withValues(alpha: 0.85);

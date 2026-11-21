@@ -239,21 +239,40 @@ class SpriteBank {
     required WeaponType weapon,
     required AttackKind kind,
     required bool isSpecialThirdHit,
+    bool is360Spin = false,
   }) {
+    if (is360Spin) return KnightSheet.meleeSpin;
     switch (weapon) {
       case WeaponType.sword:
         if (isSpecialThirdHit) return KnightSheet.meleeSpin;
-        return kind == AttackKind.fast ? KnightSheet.melee : KnightSheet.melee2;
+        switch (kind) {
+          case AttackKind.light:
+            return KnightSheet.melee;
+          case AttackKind.medium:
+            return KnightSheet.melee2;
+          case AttackKind.strong:
+            return KnightSheet.special1;
+        }
       case WeaponType.hammer:
         if (isSpecialThirdHit) return KnightSheet.special1;
-        return kind == AttackKind.fast
-            ? KnightSheet.melee2
-            : KnightSheet.special1;
+        switch (kind) {
+          case AttackKind.light:
+            return KnightSheet.pummel;
+          case AttackKind.medium:
+            return KnightSheet.melee2;
+          case AttackKind.strong:
+            return KnightSheet.special1;
+        }
       case WeaponType.spear:
         if (isSpecialThirdHit) return KnightSheet.meleeRun;
-        return kind == AttackKind.fast
-            ? KnightSheet.pummel
-            : KnightSheet.meleeRun;
+        switch (kind) {
+          case AttackKind.light:
+            return KnightSheet.pummel;
+          case AttackKind.medium:
+            return KnightSheet.melee;
+          case AttackKind.strong:
+            return KnightSheet.meleeRun;
+        }
     }
   }
 }

@@ -29,13 +29,21 @@ weapons:
     # Every 3rd combo hit: 360-degree spin attacking all enemies around
     specialSpinRange: 120.0
     specialDamageMultiplier: 1.35
-    fastAttack:
+    lightAttack:
       backSwing: 0.12
       forwardSwing: 0.10
       hit: 0.17
       returnPhase: 0.14
       damage: 26.0
       dashDistance: 95.0
+    mediumAttack:
+      # Balanced 1.25x timing, damage, and dash between Light and Strong
+      backSwing: 0.15
+      forwardSwing: 0.125
+      hit: 0.21
+      returnPhase: 0.175
+      damage: 33.0
+      dashDistance: 150.0
     strongAttack:
       # 1.5x slower, 1.5x damage, significantly longer dash
       backSwing: 0.18
@@ -44,6 +52,26 @@ weapons:
       returnPhase: 0.21
       damage: 39.0
       dashDistance: 215.0
+    combos:
+      - name: "Execution Slash"
+        sequence: "JJL"
+        description: "Final Strong (L) deals 2.0x damage"
+        damageMultiplier: 2.0
+      - name: "Tempest Cleave"
+        sequence: "JKJL"
+        description: "240° sweeping arc, 1.45x range, 1.5x DMG + knockback"
+        damageMultiplier: 1.5
+        rangeMultiplier: 1.45
+        angleDegreesOverride: 240.0
+        knockbackDistance: 65.0
+      - name: "Whirlwind Flurry"
+        sequence: "LKJJJ"
+        description: "Rapidly repeats final strike 3x in a row with 360° spin"
+        damageMultiplier: 1.15
+        rangeMultiplier: 1.25
+        is360Spin: true
+        repeatCount: 3
+        repeatSpeedMultiplier: 2.1
 
   hammer:
     range: 98.0
@@ -52,13 +80,20 @@ weapons:
     specialStunDurationSeconds: 1.8
     specialStunRangeMultiplier: 1.25
     specialDamageMultiplier: 1.4
-    fastAttack:
+    lightAttack:
       backSwing: 0.20
       forwardSwing: 0.15
       hit: 0.19
       returnPhase: 0.22
       damage: 38.0
       dashDistance: 85.0
+    mediumAttack:
+      backSwing: 0.25
+      forwardSwing: 0.185
+      hit: 0.235
+      returnPhase: 0.275
+      damage: 48.0
+      dashDistance: 140.0
     strongAttack:
       # 1.5x slower, 1.5x damage, significantly longer dash
       backSwing: 0.30
@@ -67,6 +102,30 @@ weapons:
       returnPhase: 0.33
       damage: 57.0
       dashDistance: 195.0
+    combos:
+      - name: "Skullcrusher"
+        sequence: "KKL"
+        description: "Final Strong (L) deals 2.1x DMG & stuns for 2.0s"
+        damageMultiplier: 2.1
+        rangeMultiplier: 1.2
+        stunDurationSeconds: 2.0
+      - name: "Tremor Quake"
+        sequence: "JKLK"
+        description: "360° ground quake, 1.5x range, 1.6x DMG, 2.2s stun"
+        damageMultiplier: 1.6
+        rangeMultiplier: 1.5
+        is360Spin: true
+        stunDurationSeconds: 2.2
+        knockbackDistance: 80.0
+      - name: "Titan's Rampage"
+        sequence: "LKJKL"
+        description: "Rapidly slams 2x in a row (1.75x DMG each, 2.5s stun)"
+        damageMultiplier: 1.75
+        rangeMultiplier: 1.4
+        stunDurationSeconds: 2.5
+        knockbackDistance: 100.0
+        repeatCount: 2
+        repeatSpeedMultiplier: 1.85
 
   spear:
     range: 165.0
@@ -75,13 +134,20 @@ weapons:
     specialRangeMultiplier: 1.40
     specialKnockbackDistance: 95.0
     specialDamageMultiplier: 1.30
-    fastAttack:
+    lightAttack:
       backSwing: 0.11
       forwardSwing: 0.09
       hit: 0.16
       returnPhase: 0.13
       damage: 24.0
       dashDistance: 110.0
+    mediumAttack:
+      backSwing: 0.135
+      forwardSwing: 0.11
+      hit: 0.20
+      returnPhase: 0.16
+      damage: 30.0
+      dashDistance: 175.0
     strongAttack:
       # 1.5x slower, 1.5x damage, significantly longer dash
       backSwing: 0.165
@@ -90,6 +156,29 @@ weapons:
       returnPhase: 0.195
       damage: 36.0
       dashDistance: 245.0
+    combos:
+      - name: "Dragon Fang"
+        sequence: "JKL"
+        description: "Final Strong (L) deals 2.0x DMG, 1.6x range & launches"
+        damageMultiplier: 2.0
+        rangeMultiplier: 1.6
+        knockbackDistance: 120.0
+      - name: "Impaling Surge"
+        sequence: "KJJL"
+        description: "1.6x dash surge, 1.55x range, 1.7x DMG + 1.2s stun"
+        damageMultiplier: 1.7
+        rangeMultiplier: 1.55
+        dashDistanceMultiplier: 1.6
+        knockbackDistance: 150.0
+        stunDurationSeconds: 1.2
+      - name: "Phantom Barrage"
+        sequence: "LJJJK"
+        description: "Rapidly thrusts 3x in a row (1.35x range, pushback)"
+        damageMultiplier: 1.15
+        rangeMultiplier: 1.35
+        knockbackDistance: 50.0
+        repeatCount: 3
+        repeatSpeedMultiplier: 2.2
 
 trainingRoom:
   width: 1280.0

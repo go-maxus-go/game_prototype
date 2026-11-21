@@ -98,6 +98,14 @@ class GameHudOverlay extends StatelessWidget {
                     bottom: 180,
                     child: _buildTrainingHitLogPanel(snap),
                   ),
+                // Right-side Weapon Combos Panel (Training Room only, hidden when config drawer is open)
+                if (snap.room == RoomType.training && !isConfigOpen)
+                  Positioned(
+                    right: 0,
+                    top: 60,
+                    bottom: 148,
+                    child: _buildTrainingWeaponCombosPanel(snap),
+                  ),
               ],
             ),
           ),
@@ -168,7 +176,7 @@ class GameHudOverlay extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Press J/K during HIT phase to combo. Pressing early cancels attack!',
+            'Press J/K/L during HIT phase to combo & trigger weapon finishers!',
             style: TextStyle(color: Color(0xFF64748B), fontSize: 9.5),
           ),
           const SizedBox(height: 8),
@@ -254,7 +262,7 @@ class GameHudOverlay extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                '${item.weapon.label} ${item.kind == AttackKind.fast ? 'J' : 'K'}',
+                '${item.weapon.label} ${item.kind.keyChar}',
                 style: const TextStyle(
                   color: Color(0xFFCBD5E1),
                   fontSize: 10,
@@ -282,6 +290,344 @@ class GameHudOverlay extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Color _attackKindColor(AttackKind kind) {
+    switch (kind) {
+      case AttackKind.light:
+        return const Color(0xFF38BDF8);
+      case AttackKind.medium:
+        return const Color(0xFFF59E0B);
+      case AttackKind.strong:
+        return const Color(0xFFF43F5E);
+    }
+  }
+
+  Widget _buildTrainingWeaponCombosPanel(HudSnapshot snap) {
+    final weaponCfg = game.config.weaponFor(snap.activeWeapon);
+    final combos = weaponCfg.combos;
+    final seq = snap.comboSequence;
+    final chainExample = combos.length >= 2
+        ? '${combos.first.sequenceCode} → ${combos.last.sequenceCode}'
+        : (combos.isNotEmpty ? combos.first.sequenceCode : '');
+
+    return Container(
+      width: 272,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xEB0D111A),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF334155), width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x66000000),
+            blurRadius: 10,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.auto_awesome, size: 14, color: Color(0xFFFDE047)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${snap.activeWeapon.label.toUpperCase()} COMBOS',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFFE2E8F0),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          // Quick weapon tabs so player can inspect combos for all 3 weapons
+          Row(
+            children: [
+              for (final w in WeaponType.values)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: InkWell(
+                      canRequestFocus: false,
+                      borderRadius: BorderRadius.circular(5),
+                      onTap: () {
+                        game.triggerWeaponSwitchFromUi(w);
+                        onRestoreGameFocus();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: snap.activeWeapon == w
+                              ? const Color(0xFF0284C7)
+                              : const Color(0xFF1E293B),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(
+                            color: snap.activeWeapon == w
+                                ? const Color(0xFF38BDF8)
+                                : const Color(0xFF334155),
+                          ),
+                        ),
+                        child: Text(
+                          '[${w.keyLabel}] ${w.label}',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: snap.activeWeapon == w
+                                ? Colors.white
+                                : const Color(0xFF94A3B8),
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          // Live current input sequence indicator
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFF161B26),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: const Color(0xFF334155)),
+            ),
+            child: Row(
+              children: [
+                const Text(
+                  'CHAIN:',
+                  style: TextStyle(
+                    color: Color(0xFF94A3B8),
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: seq.isEmpty
+                      ? Text(
+                          snap.lastTriggeredComboMove != null
+                              ? '${snap.lastTriggeredComboMove!.name}!'
+                              : 'Press J / K / L on HIT',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: snap.lastTriggeredComboMove != null
+                                ? const Color(0xFFFDE047)
+                                : const Color(0xFF64748B),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        )
+                      : Wrap(
+                          spacing: 3,
+                          runSpacing: 3,
+                          children: [
+                            for (final k in seq)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _attackKindColor(k)
+                                      .withValues(alpha: 0.25),
+                                  borderRadius: BorderRadius.circular(3),
+                                  border: Border.all(
+                                    color: _attackKindColor(k),
+                                    width: 0.9,
+                                  ),
+                                ),
+                                child: Text(
+                                  k.keyChar,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < combos.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 5),
+                    _buildComboMoveCard(
+                      move: combos[i],
+                      matchedLen: HeroCombatController.matchedPrefixLength(
+                        seq,
+                        combos[i].sequence,
+                      ),
+                      justTriggered:
+                          snap.lastTriggeredComboMove?.sequenceCode ==
+                          combos[i].sequenceCode,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (chainExample.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Chain combos nonstop! e.g. $chainExample',
+              style: const TextStyle(
+                color: Color(0xFF94A3B8),
+                fontSize: 9.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildComboMoveCard({
+    required WeaponComboMove move,
+    required int matchedLen,
+    required bool justTriggered,
+  }) {
+    final isProgressing = matchedLen > 0;
+    final borderColor = justTriggered
+        ? const Color(0xFFFDE047)
+        : (isProgressing
+              ? const Color(0xFF38BDF8)
+              : const Color(0xFF334155));
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: justTriggered
+            ? const Color(0x33F59E0B)
+            : const Color(0xFF161B26),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(
+          color: borderColor,
+          width: justTriggered ? 1.6 : 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  move.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: justTriggered
+                        ? const Color(0xFFFEF08A)
+                        : Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: justTriggered
+                      ? const Color(0xFFF59E0B)
+                      : const Color(0xFF1E293B),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  justTriggered
+                      ? 'TRIGGERED!'
+                      : '${move.sequence.length}-HIT',
+                  style: TextStyle(
+                    color: justTriggered
+                        ? Colors.black
+                        : const Color(0xFF94A3B8),
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (var i = 0; i < move.sequence.length; i++) ...[
+                _comboKeyPill(
+                  kind: move.sequence[i],
+                  lit: justTriggered || i < matchedLen,
+                ),
+                if (i < move.sequence.length - 1)
+                  const Text(
+                    '›',
+                    style: TextStyle(
+                      color: Color(0xFF475569),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            move.description,
+            style: const TextStyle(
+              color: Color(0xFFCBD5E1),
+              fontSize: 9.8,
+              height: 1.25,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _comboKeyPill({required AttackKind kind, required bool lit}) {
+    final baseColor = _attackKindColor(kind);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: lit
+            ? const Color(0xFFFDE047)
+            : baseColor.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: lit ? const Color(0xFFFEF08A) : baseColor,
+          width: lit ? 1.3 : 0.9,
+        ),
+      ),
+      child: Text(
+        kind.keyChar,
+        style: TextStyle(
+          color: lit ? Colors.black : Colors.white,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w900,
+        ),
       ),
     );
   }
@@ -593,7 +939,7 @@ class GameHudOverlay extends StatelessWidget {
               border: Border.all(color: const Color(0xFF334155)),
             ),
             child: const Text(
-              'WASD: Walk • 2x WASD: Dash/Run • J/K: Attack • 1/2/3: Weapon • +/-: Zoom',
+              'WASD: Walk • 2x WASD: Dash/Run • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom',
               style: TextStyle(
                 color: Color(0xFFCBD5E1),
                 fontSize: 11,
@@ -734,7 +1080,47 @@ class GameHudOverlay extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (snap.nextComboIsSpecial)
+                    if (snap.activeRepeatTotal > 1)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x4438BDF8),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: const Color(0xFF38BDF8)),
+                        ),
+                        child: Text(
+                          'FLURRY ${snap.activeRepeatIndex}/${snap.activeRepeatTotal}',
+                          style: const TextStyle(
+                            color: Color(0xFFBAE6FD),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    if (snap.lastTriggeredComboMove != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x44F59E0B),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: const Color(0xFFFDE047)),
+                        ),
+                        child: Text(
+                          '${snap.lastTriggeredComboMove!.name.toUpperCase()} (${snap.lastTriggeredComboMove!.sequenceCode})',
+                          style: const TextStyle(
+                            color: Color(0xFFFEF08A),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      )
+                    else if (snap.nextComboIsSpecial)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -758,7 +1144,7 @@ class GameHudOverlay extends StatelessWidget {
                 ),
                 Text(
                   inComboHitWindow
-                      ? 'HIT CONNECTED — PRESS J OR K TO COMBO!'
+                      ? 'HIT CONNECTED — PRESS J, K, OR L TO COMBO!'
                       : (snap.feedback != CombatFeedback.none
                             ? snap.feedback.label
                             : 'Phase: ${snap.phase.label}'),
@@ -876,6 +1262,7 @@ class GameHudOverlay extends StatelessWidget {
     switch (fb) {
       case CombatFeedback.comboTriggered:
         return const Color(0xFF67E8F9);
+      case CombatFeedback.comboMoveTriggered:
       case CombatFeedback.specialTriggered:
         return const Color(0xFFFDE047);
       case CombatFeedback.tooEarlyComboDropped:
@@ -911,15 +1298,23 @@ class GameHudOverlay extends StatelessWidget {
             ),
           const SizedBox(width: 6),
           _buildAttackButton(
-            label: '[J] Fast',
+            label: '[J] Light',
             color: const Color(0xFF0EA5E9),
             onTap: () {
-              game.triggerAttackFromUi(AttackKind.fast);
+              game.triggerAttackFromUi(AttackKind.light);
               onRestoreGameFocus();
             },
           ),
           _buildAttackButton(
-            label: '[K] Strong (1.5x)',
+            label: '[K] Medium',
+            color: const Color(0xFFF59E0B),
+            onTap: () {
+              game.triggerAttackFromUi(AttackKind.medium);
+              onRestoreGameFocus();
+            },
+          ),
+          _buildAttackButton(
+            label: '[L] Strong',
             color: const Color(0xFFE11D48),
             onTap: () {
               game.triggerAttackFromUi(AttackKind.strong);
