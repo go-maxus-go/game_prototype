@@ -938,9 +938,9 @@ class GameHudOverlay extends StatelessWidget {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0xFF334155)),
             ),
-            child: const Text(
-              'WASD: Walk • 2x WASD: Dash/Run • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom',
-              style: TextStyle(
+            child: Text(
+              _controlsHintText(snap.movementMode),
+              style: const TextStyle(
                 color: Color(0xFFCBD5E1),
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
@@ -971,6 +971,56 @@ class GameHudOverlay extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+
+  String _controlsHintText(HeroMovementMode mode) {
+    switch (mode) {
+      case HeroMovementMode.instant8Way:
+        return 'WASD: Walk • 2x WASD: Dash/Run • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom';
+      case HeroMovementMode.smoothTurn:
+        return 'WASD: Steer Arrow • 2x WASD: Dash/Run • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom';
+      case HeroMovementMode.tankSteer:
+        return 'W/S: Move • A/D: Turn • 2x W/S: Dash • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom';
+      case HeroMovementMode.momentumDrift:
+        return 'WASD: Drift • 2x WASD: Dash/Run • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom';
+    }
+  }
+
+  Widget _buildMovementModeBadge(HeroMovementMode mode) {
+    final (String shortLabel, Color fg, Color bg) = switch (mode) {
+      HeroMovementMode.instant8Way => (
+        '8-WAY',
+        const Color(0xFF94A3B8),
+        const Color(0xFF1E293B),
+      ),
+      HeroMovementMode.smoothTurn => (
+        'SMOOTH ARROW',
+        const Color(0xFF67E8F9),
+        const Color(0x330891B2),
+      ),
+      HeroMovementMode.tankSteer => (
+        'TANK STEER',
+        const Color(0xFFFDE047),
+        const Color(0x33CA8A04),
+      ),
+      HeroMovementMode.momentumDrift => (
+        'DRIFT',
+        const Color(0xFFC084FC),
+        const Color(0x339333EA),
+      ),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: fg.withValues(alpha: 0.65)),
+      ),
+      child: Text(
+        shortLabel,
+        style: TextStyle(color: fg, fontSize: 9.5, fontWeight: FontWeight.w800),
+      ),
     );
   }
 
@@ -1061,6 +1111,7 @@ class GameHudOverlay extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
+                    _buildMovementModeBadge(snap.movementMode),
                     _buildMovementBadge(snap.movementState),
                     Container(
                       padding: const EdgeInsets.symmetric(

@@ -50,6 +50,22 @@ enum Direction8 {
     if (ix == 0 && iy == -1) return Direction8.north;
     return Direction8.northEast;
   }
+
+  /// Maps any continuous radian angle (0 = East, +pi/2 = South, -pi/2 = North)
+  /// onto the nearest of the 8 discrete directions.
+  static Direction8 fromAngle(double radians) {
+    final norm = ((radians % (2 * math.pi)) + (2 * math.pi)) % (2 * math.pi);
+    final octant = ((norm + math.pi / 8) / (math.pi / 4)).floor() % 8;
+    return Direction8.values[octant];
+  }
+}
+
+/// Normalizes an angle in radians into `(-pi, pi]`.
+double normalizeAngleRadians(double radians) {
+  var a = radians % (2 * math.pi);
+  if (a > math.pi) a -= 2 * math.pi;
+  if (a <= -math.pi) a += 2 * math.pi;
+  return a;
 }
 
 enum AttackPhase {
@@ -114,20 +130,25 @@ class QueuedAttack {
     required this.kind,
     required this.dashDirection,
     required this.isCombo,
+    this.aimAngleRadians,
+    this.dashAttack,
   });
 
   final AttackKind kind;
   final Direction8? dashDirection;
   final bool isCombo;
+  final double? aimAngleRadians;
+  final bool? dashAttack;
 }
 
 /// Active swing geometry & parameters exposed for hit detection and VFX.
 class ActiveSwingSpec {
-  const ActiveSwingSpec({
+  ActiveSwingSpec({
     required this.swingId,
     required this.weapon,
     required this.kind,
     required this.direction,
+    double? facingAngleRadians,
     required this.attackNumberInCombo,
     required this.isSpecialThirdHit,
     this.comboMove,
@@ -141,12 +162,13 @@ class ActiveSwingSpec {
     required this.knockbackDistance,
     required this.isDashing,
     required this.dashDistance,
-  });
+  }) : facingAngleRadians = facingAngleRadians ?? direction.angleRadians;
 
   final int swingId;
   final WeaponType weapon;
   final AttackKind kind;
   final Direction8 direction;
+  final double facingAngleRadians;
   final int attackNumberInCombo;
   final bool isSpecialThirdHit;
   final WeaponComboMove? comboMove;
@@ -191,7 +213,21 @@ class HeroCombatController {
   void Function(ActiveSwingSpec swing)? onSwingStarted;
   void Function(CombatFeedback feedback, int comboCount)? onFeedback;
 
-  Direction8 facing = Direction8.southEast;
+  Direction8 _facing = Direction8.southEast;
+  double _facingAngleRadians = Direction8.southEast.angleRadians;
+
+  Direction8 get facing => _facing;
+  set facing(Direction8 dir) {
+    _facing = dir;
+    _facingAngleRadians = dir.angleRadians;
+  }
+
+  double get facingAngleRadians => _facingAngleRadians;
+  void setFacingAngle(double radians) {
+    _facingAngleRadians = normalizeAngleRadians(radians);
+    _facing = Direction8.fromAngle(_facingAngleRadians);
+  }
+
   WeaponType activeWeapon = WeaponType.sword;
   WeaponType? pendingWeapon;
 
@@ -228,7 +264,7 @@ class HeroCombatController {
   int _remainingAutoRepeats = 0;
   WeaponComboMove? _activeAutoRepeatMove;
   AttackKind? _activeAutoRepeatKind;
-  Direction8? _activeAutoRepeatDashDir;
+  bool _activeAutoRepeatIsDashing = false;
   int _activeAutoRepeatTotal = 1;
   bool _autoRepeatChainDealtDamage = false;
 
@@ -335,7 +371,11 @@ class HeroCombatController {
     final dashTime = currentBackDuration + currentForwardDuration;
     if (dashTime <= 0.0001) return Vector2.zero();
     final speed = swing.dashDistance / dashTime;
-    return swing.direction.unitVector * speed;
+    return Vector2(
+          math.cos(swing.facingAngleRadians),
+          math.sin(swing.facingAngleRadians),
+        ) *
+        speed;
   }
 
   void updateConfig(GameConfig newConfig) {
@@ -370,7 +410,7 @@ class HeroCombatController {
     _remainingAutoRepeats = 0;
     _activeAutoRepeatMove = null;
     _activeAutoRepeatKind = null;
-    _activeAutoRepeatDashDir = null;
+    _activeAutoRepeatIsDashing = false;
     _activeAutoRepeatTotal = 1;
     _autoRepeatChainDealtDamage = false;
   }
@@ -407,7 +447,12 @@ class HeroCombatController {
 
   /// Attack key press (`J` for light, `K` for medium, `L` for strong),
   /// with optional currently held WASD direction.
-  void requestAttack(AttackKind kind, {Direction8? heldWasd}) {
+  void requestAttack(
+    AttackKind kind, {
+    Direction8? heldWasd,
+    double? aimAngleRadians,
+    bool? dashAttack,
+  }) {
     // While executing rapid automatic flurry repeats (spins 1..N-1 of a multi-hit combo),
     // ignore extra keypresses so the finisher completes cleanly into the final Hit window.
     if (_remainingAutoRepeats > 0) {
@@ -417,7 +462,13 @@ class HeroCombatController {
     if (phase == AttackPhase.idle) {
       comboCount = 0;
       speedMultiplier = 1.0;
-      _startSwing(kind: kind, dashDir: heldWasd, isComboContinuation: false);
+      _startSwing(
+        kind: kind,
+        dashDir: heldWasd,
+        aimAngleRadians: aimAngleRadians,
+        dashAttack: dashAttack,
+        isComboContinuation: false,
+      );
       return;
     }
 
@@ -435,7 +486,13 @@ class HeroCombatController {
           message: 'Too early! Attack cancelled & restarted from frame 0',
         );
         _emitFeedback(CombatFeedback.tooEarlyComboDropped);
-        _startSwing(kind: kind, dashDir: heldWasd, isComboContinuation: false);
+        _startSwing(
+        kind: kind,
+        dashDir: heldWasd,
+        aimAngleRadians: aimAngleRadians,
+        dashAttack: dashAttack,
+        isComboContinuation: false,
+      );
       } else {
         // Ignore missed input, proceed with current attack/hit, but break combo.
         _dropComboImmediately();
@@ -464,6 +521,8 @@ class HeroCombatController {
           kind: kind,
           dashDirection: heldWasd,
           isCombo: false,
+          aimAngleRadians: aimAngleRadians,
+          dashAttack: dashAttack,
         );
         _emitFeedback(CombatFeedback.tooEarlyComboDropped);
         return;
@@ -484,6 +543,8 @@ class HeroCombatController {
           kind: kind,
           dashDirection: heldWasd,
           isCombo: true,
+          aimAngleRadians: aimAngleRadians,
+          dashAttack: dashAttack,
         );
 
         final currentWeaponCfg = _config.weaponFor(activeWeapon);
@@ -538,6 +599,8 @@ class HeroCombatController {
           kind: kind,
           dashDirection: heldWasd,
           isCombo: false,
+          aimAngleRadians: aimAngleRadians,
+          dashAttack: dashAttack,
         );
         _emitHitLog(
           category: HitLogCategory.miss,
@@ -566,7 +629,13 @@ class HeroCombatController {
             overrideKind: kind,
           );
           _emitFeedback(CombatFeedback.tooEarlyComboDropped);
-          _startSwing(kind: kind, dashDir: heldWasd, isComboContinuation: false);
+          _startSwing(
+        kind: kind,
+        dashDir: heldWasd,
+        aimAngleRadians: aimAngleRadians,
+        dashAttack: dashAttack,
+        isComboContinuation: false,
+      );
         } else {
           // Ignore missed input, let queued attack proceed into its swing, but break combo chain.
           _dropComboImmediately();
@@ -574,6 +643,8 @@ class HeroCombatController {
             kind: _queuedNextAttack!.kind,
             dashDirection: _queuedNextAttack!.dashDirection,
             isCombo: false,
+            aimAngleRadians: _queuedNextAttack!.aimAngleRadians,
+            dashAttack: _queuedNextAttack!.dashAttack,
           );
           comboWindowLockedOut = true;
           _emitHitLog(
@@ -596,7 +667,13 @@ class HeroCombatController {
       comboCount = 0;
       speedMultiplier = 1.0;
       _comboSequenceBuffer.clear();
-      _startSwing(kind: kind, dashDir: heldWasd, isComboContinuation: false);
+      _startSwing(
+        kind: kind,
+        dashDir: heldWasd,
+        aimAngleRadians: aimAngleRadians,
+        dashAttack: dashAttack,
+        isComboContinuation: false,
+      );
     }
   }
 
@@ -784,6 +861,8 @@ class HeroCombatController {
           _startSwing(
             kind: queued.kind,
             dashDir: queued.dashDirection,
+            aimAngleRadians: queued.aimAngleRadians,
+            dashAttack: queued.dashAttack,
             isComboContinuation: queued.isCombo && !weaponChanged,
           );
         } else {
@@ -830,6 +909,8 @@ class HeroCombatController {
   void _startSwing({
     required AttackKind kind,
     required Direction8? dashDir,
+    double? aimAngleRadians,
+    bool? dashAttack,
     required bool isComboContinuation,
   }) {
     _clearAutoRepeat();
@@ -846,8 +927,10 @@ class HeroCombatController {
       _comboSequenceBuffer.removeAt(0);
     }
 
-    final isDashing = dashDir != null;
-    if (dashDir != null) {
+    final isDashing = dashAttack ?? (dashDir != null);
+    if (aimAngleRadians != null) {
+      setFacingAngle(aimAngleRadians);
+    } else if (dashDir != null) {
       facing = dashDir;
     }
 
@@ -915,7 +998,7 @@ class HeroCombatController {
         _remainingAutoRepeats = matchedCombo.repeatCount - 1;
         _activeAutoRepeatMove = matchedCombo;
         _activeAutoRepeatKind = kind;
-        _activeAutoRepeatDashDir = dashDir;
+        _activeAutoRepeatIsDashing = isDashing;
         _activeAutoRepeatTotal = matchedCombo.repeatCount;
         _autoRepeatChainDealtDamage = false;
 
@@ -950,6 +1033,7 @@ class HeroCombatController {
       weapon: activeWeapon,
       kind: kind,
       direction: facing,
+      facingAngleRadians: _facingAngleRadians,
       attackNumberInCombo: attackNumInCombo,
       isSpecialThirdHit: isSpecial,
       comboMove: matchedCombo,
@@ -1010,13 +1094,14 @@ class HeroCombatController {
         ? 360.0
         : (move.angleDegreesOverride ?? weaponCfg.angleDegrees);
 
-    final isDashing = _activeAutoRepeatDashDir != null;
+    final isDashing = _activeAutoRepeatIsDashing;
 
     final spec = ActiveSwingSpec(
       swingId: _swingCounter,
       weapon: activeWeapon,
       kind: kind,
       direction: facing,
+      facingAngleRadians: _facingAngleRadians,
       attackNumberInCombo: comboCount + 1,
       isSpecialThirdHit: false,
       comboMove: move,

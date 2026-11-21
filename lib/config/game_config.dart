@@ -184,6 +184,45 @@ enum RoomType {
   final String label;
 }
 
+enum HeroMovementMode {
+  instant8Way(
+    'instant8Way',
+    'Instant 8-Way',
+    'WASD snaps immediately to 8 directions (classic arcade control).',
+  ),
+  smoothTurn(
+    'smoothTurn',
+    'Smooth Turn Arrow',
+    'Moves along a 360° directional arrow that smoothly rotates toward WASD (e.g. N → NE over 0.2s).',
+  ),
+  tankSteer(
+    'tankSteer',
+    'Tank (W/S + A/D)',
+    'W moves forward, S backpedals while facing forward, A/D rotates your 360° arrow.',
+  ),
+  momentumDrift(
+    'momentumDrift',
+    'Momentum Drift',
+    'Physics acceleration & traction: WASD applies thrust so turns carve smooth drift arcs.',
+  );
+
+  const HeroMovementMode(this.yamlKey, this.label, this.description);
+  final String yamlKey;
+  final String label;
+  final String description;
+
+  static HeroMovementMode fromString(String? raw, HeroMovementMode fallback) {
+    if (raw == null) return fallback;
+    final clean = raw.trim().toLowerCase();
+    for (final m in HeroMovementMode.values) {
+      if (m.yamlKey.toLowerCase() == clean || m.name.toLowerCase() == clean) {
+        return m;
+      }
+    }
+    return fallback;
+  }
+}
+
 class AttackPhaseConfig {
   const AttackPhaseConfig({
     required this.backSwing,
@@ -481,6 +520,9 @@ class HeroConfig {
     this.dashDuration = 0.20,
     this.doubleTapWindowSeconds = 0.30,
     this.chordGraceSeconds = 0.11,
+    this.movementMode = HeroMovementMode.instant8Way,
+    this.turnTimePer45Seconds = 0.20,
+    this.driftResponsiveness = 6.5,
     required this.hitboxRadius,
     required this.invulnerabilitySeconds,
   });
@@ -492,6 +534,9 @@ class HeroConfig {
   final double dashDuration;
   final double doubleTapWindowSeconds;
   final double chordGraceSeconds;
+  final HeroMovementMode movementMode;
+  final double turnTimePer45Seconds;
+  final double driftResponsiveness;
   final double hitboxRadius;
   final double invulnerabilitySeconds;
 
@@ -503,6 +548,9 @@ class HeroConfig {
     double? dashDuration,
     double? doubleTapWindowSeconds,
     double? chordGraceSeconds,
+    HeroMovementMode? movementMode,
+    double? turnTimePer45Seconds,
+    double? driftResponsiveness,
     double? hitboxRadius,
     double? invulnerabilitySeconds,
   }) {
@@ -521,6 +569,11 @@ class HeroConfig {
         0.02,
         0.30,
       ),
+      movementMode: movementMode ?? this.movementMode,
+      turnTimePer45Seconds: (turnTimePer45Seconds ?? this.turnTimePer45Seconds)
+          .clamp(0.05, 0.60),
+      driftResponsiveness: (driftResponsiveness ?? this.driftResponsiveness)
+          .clamp(2.0, 18.0),
       hitboxRadius: _clampMin(hitboxRadius ?? this.hitboxRadius, 6.0),
       invulnerabilitySeconds: _clampMin(
         invulnerabilitySeconds ?? this.invulnerabilitySeconds,
@@ -564,6 +617,24 @@ class HeroConfig {
         fallback.chordGraceSeconds,
         min: 0.02,
         max: 0.30,
+      ),
+      movementMode: HeroMovementMode.fromString(
+        map['movementMode']?.toString(),
+        fallback.movementMode,
+      ),
+      turnTimePer45Seconds: _readDouble(
+        map,
+        'turnTimePer45Seconds',
+        fallback.turnTimePer45Seconds,
+        min: 0.05,
+        max: 0.60,
+      ),
+      driftResponsiveness: _readDouble(
+        map,
+        'driftResponsiveness',
+        fallback.driftResponsiveness,
+        min: 2.0,
+        max: 18.0,
       ),
       hitboxRadius: _readDouble(
         map,
@@ -866,6 +937,8 @@ class BattleRoomConfig {
     required this.cameraSizeMultiplier,
     required this.spawnIntervalSeconds,
     required this.maxActiveMonsters,
+    this.healthPackDropChance = 0.20,
+    this.healthPackHealPercent = 40.0,
     required this.hpPercentPerSpawn,
     required this.damagePercentPerSpawn,
     required this.speedPercentPerSpawn,
@@ -876,6 +949,8 @@ class BattleRoomConfig {
   final double cameraSizeMultiplier;
   final double spawnIntervalSeconds;
   final int maxActiveMonsters;
+  final double healthPackDropChance;
+  final double healthPackHealPercent;
   final double hpPercentPerSpawn;
   final double damagePercentPerSpawn;
   final double speedPercentPerSpawn;
@@ -886,6 +961,8 @@ class BattleRoomConfig {
     double? cameraSizeMultiplier,
     double? spawnIntervalSeconds,
     int? maxActiveMonsters,
+    double? healthPackDropChance,
+    double? healthPackHealPercent,
     double? hpPercentPerSpawn,
     double? damagePercentPerSpawn,
     double? speedPercentPerSpawn,
@@ -903,6 +980,13 @@ class BattleRoomConfig {
         1,
         150,
       ),
+      healthPackDropChance:
+          (healthPackDropChance ?? this.healthPackDropChance).clamp(0.0, 1.0),
+      healthPackHealPercent:
+          (healthPackHealPercent ?? this.healthPackHealPercent).clamp(
+            1.0,
+            100.0,
+          ),
       hpPercentPerSpawn: _clampMin(
         hpPercentPerSpawn ?? this.hpPercentPerSpawn,
         0.0,
@@ -946,6 +1030,20 @@ class BattleRoomConfig {
         fallback.maxActiveMonsters,
         min: 1,
         max: 150,
+      ),
+      healthPackDropChance: _readDouble(
+        map,
+        'healthPackDropChance',
+        fallback.healthPackDropChance,
+        min: 0.0,
+        max: 1.0,
+      ),
+      healthPackHealPercent: _readDouble(
+        map,
+        'healthPackHealPercent',
+        fallback.healthPackHealPercent,
+        min: 1.0,
+        max: 100.0,
       ),
       hpPercentPerSpawn: _readDouble(
         scalingMap,
@@ -1355,6 +1453,9 @@ hero:
   dashDuration: ${_fmt(hero.dashDuration)}
   doubleTapWindowSeconds: ${_fmt(hero.doubleTapWindowSeconds)}
   chordGraceSeconds: ${_fmt(hero.chordGraceSeconds)}
+  movementMode: ${hero.movementMode.yamlKey}
+  turnTimePer45Seconds: ${_fmt(hero.turnTimePer45Seconds)}
+  driftResponsiveness: ${_fmt(hero.driftResponsiveness)}
   hitboxRadius: ${_fmt(hero.hitboxRadius)}
   invulnerabilitySeconds: ${_fmt(hero.invulnerabilitySeconds)}
 
@@ -1383,6 +1484,8 @@ battleRoom:
   cameraSizeMultiplier: ${_fmt(battleRoom.cameraSizeMultiplier)}
   spawnIntervalSeconds: ${_fmt(battleRoom.spawnIntervalSeconds)}
   maxActiveMonsters: ${battleRoom.maxActiveMonsters}
+  healthPackDropChance: ${_fmt(battleRoom.healthPackDropChance)}
+  healthPackHealPercent: ${_fmt(battleRoom.healthPackHealPercent)}
   scaling:
     hpPercentPerSpawn: ${_fmt(battleRoom.hpPercentPerSpawn)}
     damagePercentPerSpawn: ${_fmt(battleRoom.damagePercentPerSpawn)}

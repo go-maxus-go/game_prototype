@@ -1170,4 +1170,332 @@ void main() {
     renderRec.endRecording().dispose();
     dummyImg.dispose();
   });
+
+  group('Keyboard-only Hero Movement Modes (Smooth Turn, Tank Steer, Momentum Drift)', () {
+    test('Smooth Turn Arrow: hero facing North pressing WD curves smoothly to NE over turnTimePer45Seconds', () {
+      final cfg = GameConfig.defaults().copyWith(
+        hero: GameConfig.defaults().hero.copyWith(
+          movementMode: HeroMovementMode.smoothTurn,
+          turnTimePer45Seconds: 0.20,
+          walkSpeed: 200.0,
+        ),
+      );
+      final move = HeroMovementController(config: cfg);
+      move.facing = Direction8.north;
+      expect(move.facingAngleRadians, closeTo(-math.pi / 2, 1e-6));
+
+      // Press W+D (target North-East = -pi/4, 45° clockwise from North)
+      move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+      expect(move.state, MovementState.walking);
+      expect(move.targetAngleRadians, closeTo(-math.pi / 4, 1e-6));
+      // Must NOT snap immediately to NE
+      expect(move.facingAngleRadians, closeTo(-math.pi / 2, 1e-6));
+
+      // Advance 0.10s (half of 0.20s) -> arrow is halfway at -3*pi/8 (-67.5°) while moving!
+      final totalHalf = Vector2.zero();
+      for (var i = 0; i < 10; i++) {
+        totalHalf.add(move.update(0.01, movementLocked: false));
+      }
+      expect(move.facingAngleRadians, closeTo(-3 * math.pi / 8, 1e-3));
+      // Moved mostly North (-y) while already curving East (+x)
+      expect(totalHalf.y, lessThan(-15.0));
+      expect(totalHalf.x, greaterThan(3.0));
+      expect(totalHalf.length, closeTo(200.0 * 0.10, 0.8));
+
+      // Advance another 0.10s -> arrow completes smooth rotation to NE (-pi/4)
+      for (var i = 0; i < 10; i++) {
+        move.update(0.01, movementLocked: false);
+      }
+      expect(move.facingAngleRadians, closeTo(-math.pi / 4, 1e-3));
+      expect(move.facing, Direction8.northEast);
+
+      // Releasing stops cleanly while keeping the new NE heading
+      move.syncHeldMask(0, movementLocked: false);
+      expect(move.state, MovementState.idle);
+      expect(move.facing, Direction8.northEast);
+    });
+
+    test('Tank (W/S + A/D): A/D turns 360°, W moves forward, S backpedals facing forward, 2x W/S dashes', () {
+      final cfg = GameConfig.defaults().copyWith(
+        hero: GameConfig.defaults().hero.copyWith(
+          movementMode: HeroMovementMode.tankSteer,
+          turnTimePer45Seconds: 0.20,
+          walkSpeed: 200.0,
+          runSpeed: 340.0,
+          dashDistance: 120.0,
+          dashDuration: 0.20,
+        ),
+      );
+      final move = HeroMovementController(config: cfg);
+      move.facing = Direction8.east;
+
+      // Turn clockwise with D for 0.20s while standing still -> rotates 45° to South-East
+      move.syncHeldMask(WasdBits.d, movementLocked: false);
+      expect(move.isTankTurning, isTrue);
+      final idleTurnDelta = move.update(0.20, movementLocked: false);
+      expect(idleTurnDelta.length, closeTo(0.0, 1e-6));
+      expect(move.facingAngleRadians, closeTo(math.pi / 4, 1e-3));
+      expect(move.facing, Direction8.southEast);
+
+      // Hold W -> moves forward along South-East arrow at walkSpeed
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      final fwdDelta = move.update(0.10, movementLocked: false);
+      expect(fwdDelta.x, greaterThan(13.0));
+      expect(fwdDelta.y, greaterThan(13.0));
+      expect(fwdDelta.length, closeTo(20.0, 1e-3));
+
+      // Attack heading while holding W dashes along 360° arrow
+      final atkW = move.resolveAttackHeading();
+      expect(atkW.isDashing, isTrue);
+      expect(atkW.aimAngleRadians, closeTo(math.pi / 4, 1e-3));
+
+      // Hold S -> backpedals opposite arrow (North-West) at 65% speed while facing remains SE!
+      move.syncHeldMask(WasdBits.s, movementLocked: false);
+      expect(move.isBackpedaling, isTrue);
+      final backDelta = move.update(0.10, movementLocked: false);
+      expect(backDelta.x, lessThan(-8.0));
+      expect(backDelta.y, lessThan(-8.0));
+      expect(backDelta.length, closeTo(200.0 * 0.65 * 0.10, 1e-3));
+      expect(move.facingAngleRadians, closeTo(math.pi / 4, 1e-3));
+
+      // Release S and wait past double-tap window, then fresh double-tap S -> evasive backstep dash while STILL facing SE
+      move.syncHeldMask(0, movementLocked: false);
+      move.update(0.40, movementLocked: false);
+      move.syncHeldMask(WasdBits.s, movementLocked: false);
+      move.update(0.05, movementLocked: false);
+      move.syncHeldMask(0, movementLocked: false);
+      move.update(0.05, movementLocked: false);
+      move.syncHeldMask(WasdBits.s, movementLocked: false);
+      expect(move.state, MovementState.dashing);
+      expect(move.isBackpedaling, isTrue);
+      expect(move.facingAngleRadians, closeTo(math.pi / 4, 1e-3));
+      final backstepDisp = move.update(0.20, movementLocked: false);
+      expect(backstepDisp.x, lessThan(-80.0));
+      expect(backstepDisp.y, lessThan(-80.0));
+      expect(backstepDisp.length, closeTo(120.0, 1e-2));
+
+      // Fresh double-tap W + hold -> dashes forward along SE arrow, then transitions to running!
+      move.syncHeldMask(0, movementLocked: false);
+      move.update(0.40, movementLocked: false);
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      move.update(0.05, movementLocked: false);
+      move.syncHeldMask(0, movementLocked: false);
+      move.update(0.05, movementLocked: false);
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      expect(move.state, MovementState.dashing);
+      expect(move.isBackpedaling, isFalse);
+      final fwdDashDisp = move.update(0.20, movementLocked: false);
+      expect(fwdDashDisp.x, greaterThan(80.0));
+      expect(fwdDashDisp.y, greaterThan(80.0));
+      expect(move.state, MovementState.running);
+    });
+
+    test('Momentum Drift: accelerates smoothly, carves drift arc on 90° turn, and brakes on release', () {
+      final cfg = GameConfig.defaults().copyWith(
+        hero: GameConfig.defaults().hero.copyWith(
+          movementMode: HeroMovementMode.momentumDrift,
+          driftResponsiveness: 6.0,
+          walkSpeed: 220.0,
+        ),
+      );
+      final move = HeroMovementController(config: cfg);
+      move.facing = Direction8.east;
+
+      // Press D (East): first frame accelerates smoothly below full walkSpeed
+      move.syncHeldMask(WasdBits.d, movementLocked: false);
+      final firstStep = move.update(0.05, movementLocked: false);
+      expect(firstStep.x, greaterThan(0.0));
+      expect(firstStep.x / 0.05, lessThan(220.0));
+
+      // Build up full Eastward speed
+      for (var i = 0; i < 30; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.momentumVelocity.x, greaterThan(200.0));
+
+      // Switch immediately to W (North) -> carves curved drift arc (+x AND -y simultaneously!)
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      final driftStep = move.update(0.08, movementLocked: false);
+      expect(driftStep.x, greaterThan(4.0));
+      expect(driftStep.y, lessThan(-2.0));
+      expect(move.facingAngleRadians, lessThan(0.0));
+      expect(move.facingAngleRadians, greaterThan(-math.pi / 2));
+
+      // Release all keys -> coasts smoothly to a stop and becomes idle
+      move.syncHeldMask(0, movementLocked: false);
+      final coastStep = move.update(0.05, movementLocked: false);
+      expect(coastStep.length, greaterThan(0.5));
+      for (var i = 0; i < 60; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.state, MovementState.idle);
+      expect(move.momentumVelocity.length, closeTo(0.0, 1e-6));
+    });
+
+    test('YAML round-trip preserves movementMode, turnTimePer45Seconds, and driftResponsiveness', () {
+      for (final mode in HeroMovementMode.values) {
+        final cfg = GameConfig.defaults().copyWith(
+          hero: GameConfig.defaults().hero.copyWith(
+            movementMode: mode,
+            turnTimePer45Seconds: 0.32,
+            driftResponsiveness: 9.5,
+          ),
+        );
+        final parsed = GameConfig.fromYamlString(cfg.toYamlString());
+        expect(parsed.hero.movementMode, mode);
+        expect(parsed.hero.turnTimePer45Seconds, closeTo(0.32, 1e-6));
+        expect(parsed.hero.driftResponsiveness, closeTo(9.5, 1e-6));
+      }
+    });
+
+    testWidgets('TrainingConfigPanel switches all 4 movement modes and shows mode-specific sliders without overflow', (
+      tester,
+    ) async {
+      var cfg = GameConfig.defaults();
+      final defaultYaml = cfg.toYamlString();
+
+      Future<void> pumpPanel(Size viewSize) async {
+        tester.view.physicalSize = viewSize;
+        tester.view.devicePixelRatio = 1.0;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) {
+                  return TrainingConfigPanel(
+                    config: cfg,
+                    defaultYamlSource: defaultYaml,
+                    onConfigUpdated: (updated) => setState(() => cfg = updated),
+                    onTextFocusChanged: (_) {},
+                    onClose: () {},
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      for (final viewSize in [const Size(1280, 720), const Size(820, 560)]) {
+        cfg = GameConfig.defaults();
+        await pumpPanel(viewSize);
+
+        for (final mode in HeroMovementMode.values) {
+          expect(find.text(mode.label), findsOneWidget);
+        }
+
+        // Switch to Smooth Turn Arrow -> Turn Time slider appears
+        await tester.tap(find.text(HeroMovementMode.smoothTurn.label));
+        await tester.pumpAndSettle();
+        expect(cfg.hero.movementMode, HeroMovementMode.smoothTurn);
+        expect(find.text('Turn Time (per 45°)'), findsOneWidget);
+
+        // Switch to Tank Steer -> Turn Time slider remains visible & dash label updates
+        await tester.tap(find.text(HeroMovementMode.tankSteer.label));
+        await tester.pumpAndSettle();
+        expect(cfg.hero.movementMode, HeroMovementMode.tankSteer);
+        expect(find.text('Turn Time (per 45°)'), findsOneWidget);
+
+        // Switch to Momentum Drift -> Drift Traction slider appears
+        await tester.tap(find.text(HeroMovementMode.momentumDrift.label));
+        await tester.pumpAndSettle();
+        expect(cfg.hero.movementMode, HeroMovementMode.momentumDrift);
+        expect(find.text('Drift Traction / Responsiveness'), findsOneWidget);
+      }
+
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    });
+  });
+
+  group('Battle Room Health Pack Drops (20% chance, 40% Max HP heal)', () {
+    test('Defaults to 20% drop chance and 40% heal percent and round-trips YAML cleanly', () {
+      final def = GameConfig.defaults();
+      expect(def.battleRoom.healthPackDropChance, closeTo(0.20, 1e-6));
+      expect(def.battleRoom.healthPackHealPercent, closeTo(40.0, 1e-6));
+
+      final modified = def.copyWith(
+        battleRoom: def.battleRoom.copyWith(
+          healthPackDropChance: 0.35,
+          healthPackHealPercent: 55.0,
+        ),
+      );
+      final parsed = GameConfig.fromYamlString(modified.toYamlString());
+      expect(parsed.battleRoom.healthPackDropChance, closeTo(0.35, 1e-6));
+      expect(parsed.battleRoom.healthPackHealPercent, closeTo(55.0, 1e-6));
+    });
+
+    test('Drops only in Battle Room at 20% threshold, heals 40% max HP on pickup, skips full HP, and renders cleanly', () {
+      final cfg = GameConfig.defaults();
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: RoomType.battle,
+        arenaWidth: 2200,
+        arenaHeight: 1500,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      final hero = HeroComponent(
+        startPos: Vector2(500, 500),
+        sprites: sprites,
+        combat: HeroCombatController(config: cfg),
+        movement: HeroMovementController(config: cfg),
+        configGetter: () => cfg,
+        arenaGetter: () => arena,
+        targetsGetter: () => const [],
+        onHeroDied: () {},
+      );
+      game.hero = hero;
+
+      // 1. Does NOT drop in Training Room even on roll 0.0
+      game.currentRoom = RoomType.training;
+      expect(game.maybeDropHealthPackAt(Vector2(540, 500), rollOverride: 0.0), isNull);
+      expect(game.activeHealthPacks, isEmpty);
+
+      // 2. In Battle Room: roll >= 0.20 does NOT drop; roll < 0.20 drops!
+      game.currentRoom = RoomType.battle;
+      expect(game.maybeDropHealthPackAt(Vector2(540, 500), rollOverride: 0.20), isNull);
+      expect(game.maybeDropHealthPackAt(Vector2(540, 500), rollOverride: 0.75), isNull);
+      expect(game.activeHealthPacks, isEmpty);
+
+      final pack = game.maybeDropHealthPackAt(Vector2(500, 500), rollOverride: 0.19);
+      expect(pack, isNotNull);
+      expect(game.activeHealthPacks.length, 1);
+
+      // Render smoke test across drop bounce + bobbing
+      final rec = ui.PictureRecorder();
+      final canvas = ui.Canvas(rec);
+      expect(() => pack!.render(canvas), returnsNormally);
+
+      // 3. Hero at full HP (250/250) does NOT waste the health pack
+      pack!.update(0.05);
+      expect(pack.isCollected, isFalse);
+      expect(game.activeHealthPacks.length, 1);
+      expect(hero.hp, closeTo(250.0, 1e-6));
+
+      // 4. Hero takes 150 damage (100/250 HP) -> picking up pack heals 40% of 250 = +100 HP -> 200/250!
+      hero.takeDamage(150.0);
+      expect(hero.hp, closeTo(100.0, 1e-6));
+      pack.update(0.05);
+      expect(pack.isCollected, isTrue);
+      expect(hero.hp, closeTo(200.0, 1e-6));
+      expect(game.activeHealthPacks, isEmpty);
+
+      // 5. Second pack when hero is at 200/250 clamps cleanly at maxHp (250/250)
+      final pack2 = game.maybeDropHealthPackAt(Vector2(500, 500), rollOverride: 0.05);
+      expect(pack2, isNotNull);
+      pack2!.update(0.05);
+      expect(pack2.isCollected, isTrue);
+      expect(hero.hp, closeTo(250.0, 1e-6));
+      expect(game.activeHealthPacks, isEmpty);
+
+      rec.endRecording().dispose();
+    });
+  });
 }

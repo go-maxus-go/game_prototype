@@ -50,6 +50,7 @@ class HeroComponent extends PositionComponent {
 
   double _invulnTimer = 0.0;
   double _hurtFlashTimer = 0.0;
+  double _healFlashTimer = 0.0;
   double _animTime = 0.0;
   double _dashGhostCooldown = 0.0;
   int _lastHitSfxSwingId = -1;
@@ -68,11 +69,41 @@ class HeroComponent extends PositionComponent {
     }
   }
 
+  bool get isFullHp => hp >= maxHp - 0.01;
+
   void restoreFullHp() {
     maxHp = configGetter().hero.maxHp;
     hp = maxHp;
     _invulnTimer = 0.5;
     _hurtFlashTimer = 0.0;
+    _healFlashTimer = 0.0;
+  }
+
+  /// Heals the hero by [amount] HP (capped at [maxHp]) and returns the actual HP restored.
+  /// Returns 0.0 if hero is already at full HP so health packs are not wasted.
+  double heal(double amount) {
+    if (amount <= 0 || isFullHp) return 0.0;
+    final prev = hp;
+    hp = math.min(maxHp, hp + amount);
+    final restored = hp - prev;
+    if (restored <= 0.0) return 0.0;
+    _healFlashTimer = 0.24;
+    parent?.add(
+      FloatingTextComponent(
+        worldPos: position + Vector2(0, -78),
+        text: '+${restored.toStringAsFixed(0)} HP',
+        color: const Color(0xFF4ADE80),
+        fontSize: 16.0,
+        duration: 0.85,
+      ),
+    );
+    return restored;
+  }
+
+  /// Heals the hero by [percent]% of [maxHp] (e.g. 40.0 -> 40% max HP).
+  double healPercentOfMaxHp(double percent) {
+    if (percent <= 0) return 0.0;
+    return heal(maxHp * (percent / 100.0));
   }
 
   void takeDamage(double amount) {
@@ -102,7 +133,9 @@ class HeroComponent extends PositionComponent {
         parent?.add(
           FloatingTextComponent(
             worldPos: position + Vector2(0, -70),
-            text: cancelled ? 'TOO EARLY (CANCELLED)' : 'TOO EARLY (COMBO DROPPED)',
+            text: cancelled
+                ? 'TOO EARLY (CANCELLED)'
+                : 'TOO EARLY (COMBO DROPPED)',
             color: const Color(0xFFF87171),
             fontSize: 13.5,
             duration: 0.70,
@@ -148,7 +181,7 @@ class HeroComponent extends PositionComponent {
 
   void _handleSwingStarted(ActiveSwingSpec swing) {
     movement.cancelDashAndRun();
-    movement.facing = swing.direction;
+    movement.setFacingAngle(swing.facingAngleRadians);
     _dashGhostCooldown = 0.0;
     if (swing.comboMove != null) {
       final move = swing.comboMove!;
@@ -211,7 +244,7 @@ class HeroComponent extends PositionComponent {
           origin: position.clone(),
           radius: swing.range,
           style: style,
-          angleRadians: swing.direction.angleRadians,
+          angleRadians: swing.facingAngleRadians,
         ),
       );
     }
@@ -221,7 +254,7 @@ class HeroComponent extends PositionComponent {
   bool _checkSwingHits(ActiveSwingSpec swing) {
     var dealtAny = false;
     final halfAngleRad = (swing.angleDegrees * 0.5) * (math.pi / 180.0);
-    final facingAngle = swing.direction.angleRadians;
+    final facingAngle = swing.facingAngleRadians;
 
     for (final target in targetsGetter()) {
       if (!target.isTargetAlive || target.hasBeenHitBySwing(swing.swingId)) {
@@ -245,7 +278,9 @@ class HeroComponent extends PositionComponent {
         }
       }
 
-      final kbDir = dist > 0.01 ? (delta / dist) : swing.direction.unitVector;
+      final kbDir = dist > 0.01
+          ? (delta / dist)
+          : Vector2(math.cos(facingAngle), math.sin(facingAngle));
       target.receiveAttackHit(
         swingId: swing.swingId,
         damage: swing.damage,
@@ -281,16 +316,18 @@ class HeroComponent extends PositionComponent {
     if (_hurtFlashTimer > 0) {
       _hurtFlashTimer = math.max(0.0, _hurtFlashTimer - dt);
     }
+    if (_healFlashTimer > 0) {
+      _healFlashTimer = math.max(0.0, _healFlashTimer - dt);
+    }
 
-    combat.update(dt, heldWasd: heldWasd);
+    // Movement controller owns locomotion facing across all 4 control modes.
+    combat.update(dt);
 
     final arena = arenaGetter();
 
     if (combat.canWalkNormally) {
       final moveDelta = movement.update(dt, movementLocked: false);
-      if (movement.state != MovementState.idle) {
-        combat.facing = movement.facing;
-      }
+      combat.setFacingAngle(movement.facingAngleRadians);
       if (movement.isMovementDashing) {
         _dashGhostCooldown -= dt;
         if (_dashGhostCooldown <= 0) {
@@ -307,7 +344,7 @@ class HeroComponent extends PositionComponent {
     } else {
       // Locked normal WASD walking/dashing; only attack-dash velocity applies during Back + Forward swing!
       movement.update(dt, movementLocked: true);
-      movement.facing = combat.facing;
+      movement.setFacingAngle(combat.facingAngleRadians);
       final dashVel = combat.currentDashVelocity;
       if (dashVel.length2 > 1.0) {
         _dashGhostCooldown -= dt;
@@ -398,6 +435,9 @@ class HeroComponent extends PositionComponent {
         ..color = ringColor.withValues(alpha: ringAlpha),
     );
 
+    // Ground directional movement/aim arrow (highlights turning arc & target heading)
+    _renderMovementDirectionArrow(canvas, ringColor);
+
     // Render live ground attack hitbox sector & dynamic weapon trail during attacks!
     if (combat.isAttacking && combat.activeSwing != null) {
       _renderAttackZoneAndWeaponArc(canvas, combat.activeSwing!);
@@ -442,6 +482,11 @@ class HeroComponent extends PositionComponent {
     if (_hurtFlashTimer > 0) {
       spritePaint.colorFilter = const ui.ColorFilter.mode(
         Color(0xAAEF4444),
+        ui.BlendMode.srcATop,
+      );
+    } else if (_healFlashTimer > 0) {
+      spritePaint.colorFilter = const ui.ColorFilter.mode(
+        Color(0x664ADE80),
         ui.BlendMode.srcATop,
       );
     } else if (combat.isComboEligibleInHitWindow) {
@@ -506,8 +551,127 @@ class HeroComponent extends PositionComponent {
     }
   }
 
+  void _renderMovementDirectionArrow(ui.Canvas canvas, Color accentColor) {
+    final angle = combat.isAttacking
+        ? combat.facingAngleRadians
+        : movement.facingAngleRadians;
+    final mode = movement.mode;
+    final isSteeredMode = mode != HeroMovementMode.instant8Way;
+
+    // Show live steering arc + desired WASD target marker in Smooth Turn & Momentum Drift
+    if (!combat.isAttacking) {
+      final targetAngle = movement.targetAngleRadians;
+      if (targetAngle != null) {
+        final diff = normalizeAngleRadians(targetAngle - angle);
+        if (diff.abs() > 0.06) {
+          canvas.drawArc(
+            ui.Rect.fromCircle(center: ui.Offset.zero, radius: 33.0),
+            angle,
+            diff,
+            false,
+            ui.Paint()
+              ..style = ui.PaintingStyle.stroke
+              ..strokeWidth = 2.4
+              ..strokeCap = ui.StrokeCap.round
+              ..color = const Color(0xFFFDE047).withValues(alpha: 0.72),
+          );
+          final targetPos = ui.Offset(
+            math.cos(targetAngle) * 39.0,
+            math.sin(targetAngle) * 39.0,
+          );
+          canvas.drawCircle(
+            targetPos,
+            4.0,
+            ui.Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.90),
+          );
+          canvas.drawCircle(
+            targetPos,
+            4.0,
+            ui.Paint()
+              ..style = ui.PaintingStyle.stroke
+              ..strokeWidth = 1.1
+              ..color = const Color(0xCC090B10),
+          );
+        }
+      }
+
+      // Subtle rear chevron when backpedaling / backstepping in Tank mode
+      if (movement.isBackpedaling) {
+        final backAngle = angle + math.pi;
+        final backTip = ui.Offset(
+          math.cos(backAngle) * 34.0,
+          math.sin(backAngle) * 34.0,
+        );
+        final backLeft = ui.Offset(
+          math.cos(backAngle - 0.30) * 25.0,
+          math.sin(backAngle - 0.30) * 25.0,
+        );
+        final backRight = ui.Offset(
+          math.cos(backAngle + 0.30) * 25.0,
+          math.sin(backAngle + 0.30) * 25.0,
+        );
+        final backPath = ui.Path()
+          ..moveTo(backLeft.dx, backLeft.dy)
+          ..lineTo(backTip.dx, backTip.dy)
+          ..lineTo(backRight.dx, backRight.dy);
+        canvas.drawPath(
+          backPath,
+          ui.Paint()
+            ..style = ui.PaintingStyle.stroke
+            ..strokeWidth = 2.2
+            ..strokeCap = ui.StrokeCap.round
+            ..strokeJoin = ui.StrokeJoin.round
+            ..color = const Color(0xFFFB923C).withValues(alpha: 0.85),
+        );
+      }
+    }
+
+    // Main directional movement/aim arrow chevron at hero's feet
+    final tipDist = isSteeredMode ? 43.0 : 37.0;
+    final wingDist = isSteeredMode ? 28.0 : 26.0;
+    final notchDist = isSteeredMode ? 32.0 : 29.0;
+    final wingSpread = isSteeredMode ? 0.33 : 0.28;
+
+    final tip = ui.Offset(math.cos(angle) * tipDist, math.sin(angle) * tipDist);
+    final leftWing = ui.Offset(
+      math.cos(angle - wingSpread) * wingDist,
+      math.sin(angle - wingSpread) * wingDist,
+    );
+    final rightWing = ui.Offset(
+      math.cos(angle + wingSpread) * wingDist,
+      math.sin(angle + wingSpread) * wingDist,
+    );
+    final notch = ui.Offset(
+      math.cos(angle) * notchDist,
+      math.sin(angle) * notchDist,
+    );
+
+    final arrowPath = ui.Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(leftWing.dx, leftWing.dy)
+      ..lineTo(notch.dx, notch.dy)
+      ..lineTo(rightWing.dx, rightWing.dy)
+      ..close();
+
+    final arrowAlpha = isSteeredMode ? 0.92 : 0.65;
+    final fillColor = movement.isTankTurning
+        ? const Color(0xFFFDE047)
+        : accentColor;
+    canvas.drawPath(
+      arrowPath,
+      ui.Paint()..color = fillColor.withValues(alpha: arrowAlpha),
+    );
+    canvas.drawPath(
+      arrowPath,
+      ui.Paint()
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..color = const Color(0xDD090B10),
+    );
+  }
+
   void _renderAttackZoneAndWeaponArc(ui.Canvas canvas, ActiveSwingSpec swing) {
-    final facingAngle = swing.direction.angleRadians;
+    final facingAngle = swing.facingAngleRadians;
     final r = swing.range;
     final themeColor = _weaponThemeColor(swing.weapon);
 

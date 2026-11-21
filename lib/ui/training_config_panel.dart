@@ -212,6 +212,88 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
           title: 'Hero Movement (Walk / Dash / Run)',
           accent: const Color(0xFF22D3EE),
           children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2, bottom: 5),
+              child: Text(
+                'Movement Control Mode (Keyboard Only)',
+                style: TextStyle(
+                  color: Color(0xFFCBD5E1),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final mode in HeroMovementMode.values)
+                  ChoiceChip(
+                    label: Text(mode.label),
+                    selected: cfg.hero.movementMode == mode,
+                    selectedColor: const Color(0xFF0891B2),
+                    backgroundColor: const Color(0xFF1E293B),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelStyle: TextStyle(
+                      color: cfg.hero.movementMode == mode
+                          ? Colors.white
+                          : const Color(0xFFCBD5E1),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 11,
+                    ),
+                    onSelected: (_) => _emitSliderConfig(
+                      cfg.copyWith(hero: cfg.hero.copyWith(movementMode: mode)),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0F172A),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFF334155)),
+              ),
+              child: Text(
+                cfg.hero.movementMode.description,
+                style: const TextStyle(
+                  color: Color(0xFF94A3B8),
+                  fontSize: 10.5,
+                  height: 1.3,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (cfg.hero.movementMode == HeroMovementMode.smoothTurn ||
+                cfg.hero.movementMode == HeroMovementMode.tankSteer)
+              _sliderRow(
+                label: 'Turn Time (per 45°)',
+                valueText:
+                    '${cfg.hero.turnTimePer45Seconds.toStringAsFixed(2)}s (${(45.0 / cfg.hero.turnTimePer45Seconds).round()}°/s)',
+                value: cfg.hero.turnTimePer45Seconds.clamp(0.05, 0.60),
+                min: 0.05,
+                max: 0.60,
+                onChanged: (v) => _emitSliderConfig(
+                  cfg.copyWith(
+                    hero: cfg.hero.copyWith(turnTimePer45Seconds: v),
+                  ),
+                ),
+              ),
+            if (cfg.hero.movementMode == HeroMovementMode.momentumDrift)
+              _sliderRow(
+                label: 'Drift Traction / Responsiveness',
+                valueText: cfg.hero.driftResponsiveness.toStringAsFixed(1),
+                value: cfg.hero.driftResponsiveness.clamp(2.0, 18.0),
+                min: 2.0,
+                max: 18.0,
+                onChanged: (v) => _emitSliderConfig(
+                  cfg.copyWith(
+                    hero: cfg.hero.copyWith(driftResponsiveness: v),
+                  ),
+                ),
+              ),
             _sliderRow(
               label: 'Walk Speed',
               valueText: '${cfg.hero.walkSpeed.toStringAsFixed(0)} px/s',
@@ -233,7 +315,9 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: 'Movement Dash Distance (2x WASD)',
+              label: cfg.hero.movementMode == HeroMovementMode.tankSteer
+                  ? 'Dash Distance (2x W / 2x S)'
+                  : 'Movement Dash Distance (2x WASD)',
               valueText: '${cfg.hero.dashDistance.toStringAsFixed(0)} px',
               value: cfg.hero.dashDistance.clamp(0.0, 420.0),
               min: 0.0,
@@ -523,6 +607,34 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   battleRoom: cfg.battleRoom.copyWith(spawnIntervalSeconds: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Health Pack Drop Chance',
+              valueText:
+                  '${(cfg.battleRoom.healthPackDropChance * 100).round()}%',
+              value: cfg.battleRoom.healthPackDropChance.clamp(0.0, 1.0),
+              min: 0.0,
+              max: 1.0,
+              divisions: 20,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(healthPackDropChance: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Health Pack Heal (% Max HP)',
+              valueText:
+                  '${cfg.battleRoom.healthPackHealPercent.round()}%',
+              value: cfg.battleRoom.healthPackHealPercent.clamp(5.0, 100.0),
+              min: 5.0,
+              max: 100.0,
+              divisions: 19,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(healthPackHealPercent: v),
                 ),
               ),
             ),

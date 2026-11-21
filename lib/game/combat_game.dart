@@ -14,6 +14,7 @@ import '../config/game_config.dart';
 import 'components/damage_target.dart';
 import 'components/dummy_monster.dart';
 import 'components/enemy_monster.dart';
+import 'components/health_pack.dart';
 import 'components/hero_component.dart';
 import 'components/portal_component.dart';
 import 'components/projectile_component.dart';
@@ -25,6 +26,7 @@ class HudSnapshot {
     required this.room,
     required this.heroHp,
     required this.heroMaxHp,
+    required this.movementMode,
     required this.movementState,
     required this.cameraZoom,
     required this.activeWeapon,
@@ -62,6 +64,7 @@ class HudSnapshot {
   final RoomType room;
   final double heroHp;
   final double heroMaxHp;
+  final HeroMovementMode movementMode;
   final MovementState movementState;
   final double cameraZoom;
   final WeaponType activeWeapon;
@@ -129,7 +132,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   PortalComponent? _portal;
   DummyMonster? _dummy;
   final List<EnemyMonster> _monsters = [];
+  final List<HealthPackComponent> _healthPacks = [];
   final List<Component> _roomProps = [];
+
+  List<HealthPackComponent> get activeHealthPacks =>
+      List.unmodifiable(_healthPacks);
 
   final math.Random _rng = math.Random();
 
@@ -349,6 +356,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       m.removeFromParent();
     }
     _monsters.clear();
+
+    for (final pack in _healthPacks) {
+      pack.removeFromParent();
+    }
+    _healthPacks.clear();
 
     for (final p in _roomProps) {
       p.removeFromParent();
@@ -624,6 +636,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       onKilled: (m) {
         _monsters.remove(m);
         _battleKills += 1;
+        maybeDropHealthPackAt(m.position);
       },
       hpMultiplier: hpMult,
       damageMultiplier: dmgMult,
@@ -633,6 +646,47 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
     _monsters.add(monster);
     world.add(monster);
+  }
+
+  /// Rolls against `battleRoom.healthPackDropChance` (default 20%) and spawns a
+  /// collectible health pack at [worldPos] in the Battle Room.
+  HealthPackComponent? maybeDropHealthPackAt(
+    Vector2 worldPos, {
+    double? rollOverride,
+  }) {
+    if (currentRoom != RoomType.battle) return null;
+    final chance = _config.battleRoom.healthPackDropChance;
+    if (chance <= 0.0) return null;
+    final roll = rollOverride ?? _rng.nextDouble();
+    if (roll >= chance) return null;
+
+    final dropPos = _arena != null
+        ? _arena!.resolveMovement(worldPos, 18.0)
+        : worldPos.clone();
+
+    final pack = HealthPackComponent(
+      worldPos: dropPos,
+      visibleRectGetter: () => _visibleWorldRect,
+      heroPosGetter: () => hero.position,
+      heroRadiusGetter: () => hero.hitboxRadius,
+      onTryCollect: (collected) {
+        final healed = hero.healPercentOfMaxHp(
+          _config.battleRoom.healthPackHealPercent,
+        );
+        if (healed > 0.0) {
+          _healthPacks.remove(collected);
+          _pushHud(force: true);
+          return true;
+        }
+        return false;
+      },
+      onExpired: (expired) {
+        _healthPacks.remove(expired);
+      },
+    );
+    _healthPacks.add(pack);
+    world.add(pack);
+    return pack;
   }
 
   int get _currentHeldWasdMask {
@@ -716,18 +770,15 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
     if (event is KeyDownEvent && isReady) {
       if (phys == PhysicalKeyboardKey.keyJ || log == LogicalKeyboardKey.keyJ) {
-        combat.requestAttack(AttackKind.light, heldWasd: _currentHeldWasd);
-        _pushHud(force: true);
+        _triggerAttack(AttackKind.light);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyK || log == LogicalKeyboardKey.keyK) {
-        combat.requestAttack(AttackKind.medium, heldWasd: _currentHeldWasd);
-        _pushHud(force: true);
+        _triggerAttack(AttackKind.medium);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyL || log == LogicalKeyboardKey.keyL) {
-        combat.requestAttack(AttackKind.strong, heldWasd: _currentHeldWasd);
-        _pushHud(force: true);
+        _triggerAttack(AttackKind.strong);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.digit1 ||
@@ -756,11 +807,21 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     return KeyEventResult.handled;
   }
 
+  void _triggerAttack(AttackKind kind) {
+    final heading = movement.resolveAttackHeading();
+    combat.requestAttack(
+      kind,
+      heldWasd: heading.isDashing ? heading.direction : null,
+      aimAngleRadians: heading.aimAngleRadians,
+      dashAttack: heading.isDashing,
+    );
+    _pushHud(force: true);
+  }
+
   void triggerAttackFromUi(AttackKind kind) {
     if (!isReady) return;
     audio.unlock();
-    combat.requestAttack(kind, heldWasd: _currentHeldWasd);
-    _pushHud(force: true);
+    _triggerAttack(kind);
   }
 
   void triggerWeaponSwitchFromUi(WeaponType weapon) {
@@ -809,6 +870,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     final stateHash = Object.hash(
       currentRoom,
       hero.hp.round(),
+      _config.hero.movementMode,
       movement.state,
       (_cameraZoom * 100).round(),
       combat.activeWeapon,
@@ -848,6 +910,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         room: RoomType.training,
         heroHp: 250,
         heroMaxHp: 250,
+        movementMode: _config.hero.movementMode,
         movementState: MovementState.idle,
         cameraZoom: _cameraZoom,
         activeWeapon: WeaponType.sword,
@@ -895,6 +958,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       room: currentRoom,
       heroHp: hero.hp,
       heroMaxHp: hero.maxHp,
+      movementMode: _config.hero.movementMode,
       movementState: movement.state,
       cameraZoom: _cameraZoom,
       activeWeapon: combat.activeWeapon,

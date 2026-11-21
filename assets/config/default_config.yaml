@@ -10,6 +10,10 @@ hero:
   dashDuration: 0.20
   doubleTapWindowSeconds: 0.30
   chordGraceSeconds: 0.11
+  # Movement control mode: instant8Way | smoothTurn | tankSteer | momentumDrift
+  movementMode: instant8Way
+  turnTimePer45Seconds: 0.20
+  driftResponsiveness: 6.5
   hitboxRadius: 20.0
   invulnerabilitySeconds: 0.35
 
@@ -191,6 +195,9 @@ battleRoom:
   cameraSizeMultiplier: 3.0
   spawnIntervalSeconds: 5.0
   maxActiveMonsters: 35
+  # Probability (0.20 = 20%) that a killed monster drops a health pack healing 40% of Hero Max HP
+  healthPackDropChance: 0.20
+  healthPackHealPercent: 40.0
   scaling:
     # Progressive monster scaling per spawned monster
     hpPercentPerSpawn: 7.0
