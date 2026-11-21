@@ -18,6 +18,9 @@ combo:
   # duration = baseDuration / (1 + speedIncreasePercent / 100)^comboCount
   speedIncreasePercent: 12.0
   specialEveryNthHit: 3
+  # If true, pressing attack before Hit cancels the current attack and restarts from frame 0.
+  # If false, early presses are ignored, current attack proceeds to hit, but combo is broken.
+  cancelHitOnEarlyPress: true
 
 weapons:
   sword:

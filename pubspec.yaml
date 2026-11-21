@@ -22,6 +22,8 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/swing.mp3
+    - assets/hit.mp3
     - assets/config/
     - assets/images/knight/
     - assets/images/env/

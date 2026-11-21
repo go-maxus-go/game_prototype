@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flame/components.dart';
 import 'package:flutter/painting.dart';
 
+import '../../audio/combat_audio.dart';
 import '../../combat/combat_controller.dart';
 import '../../combat/movement_controller.dart';
 import '../../config/game_config.dart';
@@ -22,14 +23,17 @@ class HeroComponent extends PositionComponent {
     required this.arenaGetter,
     required this.targetsGetter,
     required this.onHeroDied,
+    this.audio,
   }) : super(position: startPos.clone()) {
     maxHp = configGetter().hero.maxHp;
     hp = maxHp;
     priority = position.y.round();
 
+    combat.onEnterForwardSwing = _handleEnterForwardSwing;
     combat.onEnterHitPhase = _handleEnterHitPhase;
     combat.onUpdateHitPhase = _checkSwingHits;
     combat.onSwingStarted = _handleSwingStarted;
+    combat.onFeedback = _handleFeedback;
   }
 
   final SpriteBank sprites;
@@ -39,6 +43,7 @@ class HeroComponent extends PositionComponent {
   final RoomArena Function() arenaGetter;
   final Iterable<CombatTarget> Function() targetsGetter;
   final void Function() onHeroDied;
+  final CombatAudioEngine? audio;
 
   late double maxHp;
   late double hp;
@@ -47,6 +52,7 @@ class HeroComponent extends PositionComponent {
   double _hurtFlashTimer = 0.0;
   double _animTime = 0.0;
   double _dashGhostCooldown = 0.0;
+  int _lastHitSfxSwingId = -1;
   String _cachedComboBadge = '';
   bool _cachedComboSpecial = false;
   TextPainter? _comboBadgePainter;
@@ -89,6 +95,55 @@ class HeroComponent extends PositionComponent {
     }
   }
 
+  void _handleFeedback(CombatFeedback feedback, int comboCount) {
+    switch (feedback) {
+      case CombatFeedback.tooEarlyComboDropped:
+        parent?.add(
+          FloatingTextComponent(
+            worldPos: position + Vector2(0, -70),
+            text: 'TOO EARLY (CANCELLED)',
+            color: const Color(0xFFF87171),
+            fontSize: 13.5,
+            duration: 0.70,
+          ),
+        );
+      case CombatFeedback.windowMissed:
+        parent?.add(
+          FloatingTextComponent(
+            worldPos: position + Vector2(0, -70),
+            text: 'TOO LATE',
+            color: const Color(0xFFFB923C),
+            fontSize: 13.0,
+            duration: 0.70,
+          ),
+        );
+      case CombatFeedback.missedTargetReset:
+        parent?.add(
+          FloatingTextComponent(
+            worldPos: position + Vector2(0, -70),
+            text: 'MISS',
+            color: const Color(0xFF94A3B8),
+            fontSize: 13.0,
+            duration: 0.70,
+          ),
+        );
+      case CombatFeedback.comboTriggered:
+        parent?.add(
+          FloatingTextComponent(
+            worldPos: position + Vector2(0, -74),
+            text: 'COMBO x${comboCount + 1}!',
+            color: const Color(0xFF38BDF8),
+            fontSize: 14.5,
+            duration: 0.75,
+          ),
+        );
+      case CombatFeedback.specialTriggered:
+      case CombatFeedback.weaponSwitched:
+      case CombatFeedback.none:
+        break;
+    }
+  }
+
   void _handleSwingStarted(ActiveSwingSpec swing) {
     movement.cancelDashAndRun();
     movement.facing = swing.direction;
@@ -114,6 +169,10 @@ class HeroComponent extends PositionComponent {
         ),
       );
     }
+  }
+
+  void _handleEnterForwardSwing(ActiveSwingSpec swing, double forwardDuration) {
+    audio?.playSwing(durationSeconds: forwardDuration);
   }
 
   bool _handleEnterHitPhase(ActiveSwingSpec swing) {
@@ -173,6 +232,12 @@ class HeroComponent extends PositionComponent {
       );
       dealtAny = true;
     }
+
+    if (dealtAny && _lastHitSfxSwingId != swing.swingId) {
+      _lastHitSfxSwingId = swing.swingId;
+      audio?.playHit();
+    }
+
     return dealtAny;
   }
 
@@ -277,8 +342,8 @@ class HeroComponent extends PositionComponent {
     );
   }
 
-  static Color _weaponThemeColor(WeaponType w) {
-    switch (w) {
+  Color _weaponThemeColor(WeaponType weapon) {
+    switch (weapon) {
       case WeaponType.sword:
         return const Color(0xFF38BDF8);
       case WeaponType.hammer:
@@ -381,12 +446,12 @@ class HeroComponent extends PositionComponent {
                   ? const Color(0xFFFDE047)
                   : const Color(0xFF67E8F9),
               fontSize: 11.5,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w900,
               shadows: const [
-                Shadow(
-                  color: Color(0xEE000000),
-                  offset: Offset(1, 1),
-                  blurRadius: 3,
+                ui.Shadow(
+                  blurRadius: 4,
+                  color: Color(0xFF000000),
+                  offset: Offset(0, 1),
                 ),
               ],
             ),
@@ -394,200 +459,112 @@ class HeroComponent extends PositionComponent {
           textDirection: TextDirection.ltr,
         )..layout();
       }
-      final tp = _comboBadgePainter!;
-      tp.paint(canvas, Offset(-tp.width * 0.5, -82));
+      final p = _comboBadgePainter!;
+      final badgeW = p.width + 12;
+      final badgeH = p.height + 4;
+      final topY = -86.0;
+      final rrect = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(0, topY), width: badgeW, height: badgeH),
+        const Radius.circular(5),
+      );
+      canvas.drawRRect(rrect, ui.Paint()..color = const Color(0xCC0B0F19));
+      canvas.drawRRect(
+        rrect,
+        ui.Paint()
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 1.0
+          ..color = isSpecialNow
+              ? const Color(0xFFFDE047)
+              : const Color(0xFF38BDF8),
+      );
+      p.paint(canvas, Offset(-p.width * 0.5, topY - p.height * 0.5));
     }
   }
 
   void _renderAttackZoneAndWeaponArc(ui.Canvas canvas, ActiveSwingSpec swing) {
-    final phase = combat.phase;
-    final p = combat.phaseProgress;
-    final baseColor = _weaponThemeColor(swing.weapon);
-    final isStrong = swing.kind == AttackKind.strong;
+    final facingAngle = swing.direction.angleRadians;
+    final r = swing.range;
+    final themeColor = _weaponThemeColor(swing.weapon);
 
-    // Ground hitbox cone / circle indicator
-    double fillAlpha = 0.08;
-    double borderAlpha = 0.28;
-    Color borderColor = baseColor;
+    // Alpha scales up toward Hit phase so the telegraph is readable and punchy
+    final phaseAlpha = switch (combat.phase) {
+      AttackPhase.idle => 0.0,
+      AttackPhase.backSwing => 0.14 * combat.phaseProgress,
+      AttackPhase.forwardSwing => 0.14 + 0.22 * combat.phaseProgress,
+      AttackPhase.hit => 0.40 * (1.0 - combat.phaseProgress * 0.4),
+      AttackPhase.returnPhase => 0.16 * (1.0 - combat.phaseProgress),
+    };
 
-    switch (phase) {
-      case AttackPhase.idle:
-        return;
-      case AttackPhase.backSwing:
-        fillAlpha = 0.06 + 0.06 * p;
-        borderAlpha = 0.25 + 0.15 * p;
-      case AttackPhase.forwardSwing:
-        fillAlpha = 0.14 + 0.12 * p;
-        borderAlpha = 0.45 + 0.25 * p;
-      case AttackPhase.hit:
-        fillAlpha = 0.28;
-        borderAlpha = 0.90;
-        if (combat.isComboEligibleInHitWindow) {
-          borderColor = const Color(0xFFFDE047); // Gold = PRESS J/K TO COMBO!
-        }
-      case AttackPhase.returnPhase:
-        fillAlpha = 0.10 * (1.0 - p);
-        borderAlpha = 0.25 * (1.0 - p);
-    }
+    if (phaseAlpha <= 0.01) return;
 
-    final rect = ui.Rect.fromCircle(
-      center: ui.Offset.zero,
-      radius: swing.range,
-    );
-    final fillPaint = ui.Paint()
-      ..style = ui.PaintingStyle.fill
-      ..color = baseColor.withValues(alpha: fillAlpha);
-    final strokePaint = ui.Paint()
-      ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = phase == AttackPhase.hit ? 2.6 : 1.5
-      ..color = borderColor.withValues(alpha: borderAlpha);
-
-    if (swing.is360Spin || swing.angleDegrees >= 359.5) {
-      canvas.drawCircle(ui.Offset.zero, swing.range, fillPaint);
-      canvas.drawCircle(ui.Offset.zero, swing.range, strokePaint);
-    } else {
-      final sweepRad = swing.angleDegrees * (math.pi / 180.0);
-      final startRad = swing.direction.angleRadians - sweepRad * 0.5;
-      canvas.drawArc(rect, startRad, sweepRad, true, fillPaint);
-      canvas.drawArc(rect, startRad, sweepRad, true, strokePaint);
-    }
-
-    // Distinct weapon swing visual per weapon & attack type (Fast vs Strong)
-    if (phase == AttackPhase.forwardSwing || phase == AttackPhase.hit) {
-      final swingT = phase == AttackPhase.forwardSwing
-          ? p * 0.7
-          : (0.7 + p * 0.3);
-      _renderWeaponSpecificOverlay(canvas, swing, swingT, isStrong);
-    } else if (phase == AttackPhase.backSwing) {
-      // Windup glint behind/beside hero
-      final glintAngle = swing.direction.angleRadians - math.pi * 0.65;
-      final glintPos = ui.Offset(
-        math.cos(glintAngle) * 28.0,
-        math.sin(glintAngle) * 28.0 - 24.0,
+    if (swing.is360Spin || swing.angleDegrees >= 359.0) {
+      // Full circle area (e.g. 3rd combo Sword whirlwind)
+      canvas.drawCircle(
+        ui.Offset.zero,
+        r,
+        ui.Paint()..color = themeColor.withValues(alpha: phaseAlpha * 0.45),
       );
       canvas.drawCircle(
-        glintPos,
-        (isStrong ? 7.0 : 4.5) * p,
-        ui.Paint()..color = baseColor.withValues(alpha: 0.7 * p),
+        ui.Offset.zero,
+        r,
+        ui.Paint()
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..color = themeColor.withValues(alpha: phaseAlpha * 1.2),
+      );
+    } else {
+      // Sector arc
+      final halfAngleRad = (swing.angleDegrees * 0.5) * (math.pi / 180.0);
+      final startAngle = facingAngle - halfAngleRad;
+      final sweepAngle = halfAngleRad * 2.0;
+
+      final path = ui.Path()
+        ..moveTo(0, 0)
+        ..arcTo(
+          ui.Rect.fromCircle(center: ui.Offset.zero, radius: r),
+          startAngle,
+          sweepAngle,
+          false,
+        )
+        ..close();
+
+      canvas.drawPath(
+        path,
+        ui.Paint()..color = themeColor.withValues(alpha: phaseAlpha * 0.40),
+      );
+      canvas.drawPath(
+        path,
+        ui.Paint()
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 1.8
+          ..color = themeColor.withValues(alpha: phaseAlpha * 1.1),
       );
     }
-  }
 
-  void _renderWeaponSpecificOverlay(
-    ui.Canvas canvas,
-    ActiveSwingSpec swing,
-    double t,
-    bool isStrong,
-  ) {
-    final dirRad = swing.direction.angleRadians;
-    canvas.save();
-    canvas.translate(0, -22); // Weapon chest height
+    // Dynamic blade slash trail during forwardSwing + Hit
+    if (combat.phase == AttackPhase.forwardSwing ||
+        combat.phase == AttackPhase.hit) {
+      final progress = combat.phase == AttackPhase.forwardSwing
+          ? combat.phaseProgress * 0.6
+          : 0.6 + combat.phaseProgress * 0.4;
+      final halfAngleRad = (swing.angleDegrees * 0.5) * (math.pi / 180.0);
+      final currentAngle =
+          facingAngle - halfAngleRad + halfAngleRad * 2.0 * progress;
+      final tip = ui.Offset(
+        math.cos(currentAngle) * r,
+        math.sin(currentAngle) * r,
+      );
 
-    switch (swing.weapon) {
-      case WeaponType.sword:
-        final sweep =
-            (swing.is360Spin ? 360.0 : swing.angleDegrees) * (math.pi / 180.0);
-        final start = swing.is360Spin
-            ? (dirRad + t * math.pi * 1.4)
-            : (dirRad - sweep * 0.5);
-        final curSweep = swing.is360Spin
-            ? math.pi * 1.35
-            : sweep * (0.35 + 0.65 * t);
-        final arcColor = isStrong
-            ? const Color(0xFFF43F5E)
-            : const Color(0xFF38BDF8);
-        final bladePaint = ui.Paint()
-          ..style = ui.PaintingStyle.stroke
-          ..strokeCap = ui.StrokeCap.round
-          ..strokeWidth = isStrong ? 9.0 : 5.5
-          ..color = arcColor.withValues(alpha: 0.78);
-        canvas.drawArc(
-          ui.Rect.fromCircle(
-            center: ui.Offset.zero,
-            radius: swing.range * 0.85,
-          ),
-          start,
-          curSweep,
-          false,
-          bladePaint,
-        );
-        if (isStrong) {
-          // Twin inner heavy cleave arc for Strong attack
-          canvas.drawArc(
-            ui.Rect.fromCircle(
-              center: ui.Offset.zero,
-              radius: swing.range * 0.68,
-            ),
-            start + 0.08,
-            curSweep * 0.9,
-            false,
-            ui.Paint()
-              ..style = ui.PaintingStyle.stroke
-              ..strokeWidth = 3.5
-              ..color = const Color(0xFFFDE047).withValues(alpha: 0.85),
-          );
-        }
+      final trailPaint = ui.Paint()
+        ..strokeCap = ui.StrokeCap.round
+        ..strokeWidth = 3.5
+        ..color =
+            (swing.isSpecialThirdHit
+                    ? const Color(0xFFFDE047)
+                    : const Color(0xFFFFFFFF))
+                .withValues(alpha: 0.85);
 
-      case WeaponType.hammer:
-        final sweep = swing.angleDegrees * (math.pi / 180.0);
-        final headAngle = dirRad - sweep * 0.45 + sweep * 0.9 * t;
-        final reach = swing.range * (isStrong ? 0.88 : 0.78);
-        final hx = math.cos(headAngle) * reach;
-        final hy = math.sin(headAngle) * reach;
-        // Heavy shaft
-        canvas.drawLine(
-          ui.Offset.zero,
-          ui.Offset(hx, hy),
-          ui.Paint()
-            ..strokeWidth = 4.0
-            ..color = const Color(0xFFD97706),
-        );
-        // Warhammer head block
-        canvas.save();
-        canvas.translate(hx, hy);
-        canvas.rotate(headAngle);
-        final headRect = ui.Rect.fromCenter(
-          center: ui.Offset.zero,
-          width: isStrong ? 18 : 14,
-          height: isStrong ? 30 : 22,
-        );
-        canvas.drawRRect(
-          ui.RRect.fromRectAndRadius(headRect, const ui.Radius.circular(3)),
-          ui.Paint()
-            ..color = isStrong
-                ? const Color(0xFFFB923C)
-                : const Color(0xFFFBBF24),
-        );
-        canvas.restore();
-
-      case WeaponType.spear:
-        canvas.rotate(dirRad);
-        final thrustFrac = 0.45 + 0.55 * math.sin(t * math.pi * 0.5);
-        final tipX = swing.range * thrustFrac;
-        // Spear shaft
-        canvas.drawLine(
-          const ui.Offset(-14, 0),
-          ui.Offset(tipX - 14, 0),
-          ui.Paint()
-            ..strokeWidth = isStrong ? 4.5 : 3.0
-            ..color = const Color(0xFFA7F3D0),
-        );
-        // Gleaming spearhead diamond
-        final tipPath = ui.Path()
-          ..moveTo(tipX + 6, 0)
-          ..lineTo(tipX - 16, isStrong ? -9 : -6)
-          ..lineTo(tipX - 10, 0)
-          ..lineTo(tipX - 16, isStrong ? 9 : 6)
-          ..close();
-        canvas.drawPath(
-          tipPath,
-          ui.Paint()
-            ..color = isStrong
-                ? const Color(0xFFFDE047)
-                : const Color(0xFF34D399),
-        );
+      canvas.drawLine(ui.Offset.zero, tip, trailPaint);
     }
-
-    canvas.restore();
   }
 }

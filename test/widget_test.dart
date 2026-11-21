@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:combat_prototype/audio/combat_audio.dart';
 import 'package:combat_prototype/combat/combat_controller.dart';
 import 'package:combat_prototype/combat/movement_controller.dart';
 import 'package:combat_prototype/config/game_config.dart';
 import 'package:combat_prototype/game/combat_game.dart';
+import 'package:combat_prototype/game/components/damage_target.dart';
 import 'package:combat_prototype/game/components/enemy_monster.dart';
+import 'package:combat_prototype/game/components/hero_component.dart';
 import 'package:combat_prototype/game/components/projectile_component.dart';
 import 'package:combat_prototype/game/components/room_arena.dart';
 import 'package:combat_prototype/game/sprite_bank.dart';
@@ -15,6 +18,54 @@ import 'package:flame/cache.dart';
 import 'package:flame/components.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _RecordingAudioEngine implements CombatAudioEngine {
+  final List<double> swingDurations = <double>[];
+  int hitCount = 0;
+  int stopSwingCount = 0;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  void unlock() {}
+
+  @override
+  void playSwing({required double durationSeconds}) {
+    swingDurations.add(durationSeconds);
+  }
+
+  @override
+  void playHit() {
+    hitCount += 1;
+  }
+
+  @override
+  void stopSwing() {
+    stopSwingCount += 1;
+  }
+}
+
+class _MockCombatTarget extends CombatTarget {
+  _MockCombatTarget({required super.position, super.bodyRadius = 22.0});
+
+  double totalDamage = 0.0;
+
+  @override
+  bool get isTargetAlive => true;
+
+  @override
+  void receiveAttackHit({
+    required int swingId,
+    required double damage,
+    required double stunSeconds,
+    required Vector2 knockbackVector,
+    required bool isSpecial,
+  }) {
+    markHitBySwing(swingId);
+    totalDamage += damage;
+  }
+}
 
 void main() {
   group('HeroCombatController mechanics', () {
@@ -55,12 +106,14 @@ void main() {
       expect(Direction8.fromWasd(w: true, a: false, s: true, d: false), isNull);
     });
 
-    test('Pressing attack before Hit window drops active combo and locks out current swing', () {
+    test('Pressing attack before Hit window cancels current attack and restarts from frame 0', () {
       final cfg = GameConfig.defaults();
+      final hitLogs = <HitLogEntry>[];
       final ctrl = HeroCombatController(
         config: cfg,
         onEnterHitPhase: (_) => true,
         onUpdateHitPhase: (_) => true,
+        onHitLog: hitLogs.add,
       );
 
       // Attack #1: clean timing into Hit -> combos into Attack #2
@@ -78,35 +131,38 @@ void main() {
         ctrl.phaseDuration,
         closeTo(cfg.sword.fastAttack.returnPhase / expectedMult, 1e-6),
       );
+      expect(hitLogs.last.category, HitLogCategory.combo);
 
       // Finish Return -> Attack #2 starts in Back Swing with comboCount = 1
-      ctrl.update(ctrl.phaseDuration + 0.01);
+      ctrl.update(ctrl.phaseDuration);
       expect(ctrl.phase, AttackPhase.backSwing);
       expect(ctrl.comboCount, 1);
 
-      // Press J early during Back Swing -> combo DROPS immediately to 0 and 1.0x speed!
-      ctrl.requestAttack(AttackKind.fast);
-      expect(ctrl.comboCount, 0);
-      expect(ctrl.speedMultiplier, 1.0);
-      expect(ctrl.comboWindowLockedOut, isTrue);
-      expect(ctrl.lastFeedback, CombatFeedback.tooEarlyComboDropped);
+      // Advance halfway into Back Swing (frame progress ~0.5)
+      ctrl.update(ctrl.currentBackDuration * 0.5);
+      expect(ctrl.phase, AttackPhase.backSwing);
+      expect(ctrl.phaseProgress, closeTo(0.5, 0.05));
 
-      // Advance into Hit of that same swing -> NOT combo-eligible; pressing J does NOT combo
-      while (ctrl.phase != AttackPhase.hit) {
-        ctrl.update(0.02);
-      }
-      expect(ctrl.isComboEligibleInHitWindow, isFalse);
+      // Press J early before Hit -> CANCELS attack, resets combo to 0 & 1.0x,
+      // and restarts immediately in Back Swing from frame 0 (phaseProgress == 0)!
       ctrl.requestAttack(AttackKind.fast);
       expect(ctrl.comboCount, 0);
       expect(ctrl.speedMultiplier, 1.0);
+      expect(ctrl.phase, AttackPhase.backSwing);
+      expect(ctrl.phaseProgress, 0.0);
+      expect(ctrl.currentKnightAttackFrame, 0);
+      expect(ctrl.lastFeedback, CombatFeedback.tooEarlyComboDropped);
+      expect(hitLogs.last.category, HitLogCategory.tooEarly);
     });
 
-    test('Pressing attack during Return while combo is queued also drops combo', () {
+    test('Pressing attack during Return while combo is queued also cancels attack to frame 0', () {
       final cfg = GameConfig.defaults();
+      final hitLogs = <HitLogEntry>[];
       final ctrl = HeroCombatController(
         config: cfg,
         onEnterHitPhase: (_) => true,
         onUpdateHitPhase: (_) => true,
+        onHitLog: hitLogs.add,
       );
 
       ctrl.requestAttack(AttackKind.fast);
@@ -115,12 +171,76 @@ void main() {
       expect(ctrl.comboCount, 1);
       expect(ctrl.phase, AttackPhase.returnPhase);
 
-      // Mash J again during Return before Attack #2 Hit window -> drops combo!
+      // Mash J again during Return before Attack #2 Hit window -> cancels attack to frame 0!
       ctrl.requestAttack(AttackKind.fast);
       expect(ctrl.comboCount, 0);
       expect(ctrl.speedMultiplier, 1.0);
+      expect(ctrl.phase, AttackPhase.backSwing);
+      expect(ctrl.phaseProgress, 0.0);
       expect(ctrl.lastFeedback, CombatFeedback.tooEarlyComboDropped);
+      expect(hitLogs.last.category, HitLogCategory.tooEarly);
     });
+
+    test(
+      'When cancelHitOnEarlyPress is false, early attack ignores input, proceeds to hit, but breaks combo',
+      () {
+        final cfg = GameConfig.defaults().copyWith(
+          combo: GameConfig.defaults().combo.copyWith(cancelHitOnEarlyPress: false),
+        );
+        final hitLogs = <HitLogEntry>[];
+        var damagedMonster = false;
+        final ctrl = HeroCombatController(
+          config: cfg,
+          onEnterHitPhase: (_) {
+            damagedMonster = true;
+            return true;
+          },
+          onUpdateHitPhase: (_) => true,
+          onHitLog: hitLogs.add,
+        );
+
+        // Attack #1 starts
+        ctrl.requestAttack(AttackKind.fast);
+        expect(ctrl.phase, AttackPhase.backSwing);
+
+        // Advance halfway through Back Swing
+        ctrl.update(ctrl.currentBackDuration * 0.5);
+        expect(ctrl.phase, AttackPhase.backSwing);
+        final progressBefore = ctrl.phaseProgress;
+        expect(progressBefore, closeTo(0.5, 0.05));
+
+        // Press attack too early!
+        ctrl.requestAttack(AttackKind.fast);
+
+        // Attack was NOT cancelled or restarted:
+        expect(ctrl.phase, AttackPhase.backSwing);
+        expect(ctrl.phaseProgress, closeTo(progressBefore, 0.01));
+        expect(ctrl.comboWindowLockedOut, isTrue);
+        expect(ctrl.comboCount, 0);
+        expect(hitLogs.last.category, HitLogCategory.tooEarly);
+        expect(
+          hitLogs.last.message,
+          contains('Too early! Input ignored — proceeding with hit, combo dropped'),
+        );
+
+        // Proceed forward into Hit phase
+        ctrl.update(
+          (ctrl.currentBackDuration * 0.5) + ctrl.currentForwardDuration + 0.01,
+        );
+        expect(ctrl.phase, AttackPhase.hit);
+        expect(damagedMonster, isTrue);
+        // Combo is locked out so isComboEligibleInHitWindow is false
+        expect(ctrl.isComboEligibleInHitWindow, isFalse);
+
+        // Pressing attack during Hit cannot combo chain into Attack #2
+        ctrl.requestAttack(AttackKind.fast);
+        expect(ctrl.comboCount, 0);
+
+        // Attack finishes into Return phase
+        ctrl.update(ctrl.currentHitDuration + 0.01);
+        expect(ctrl.phase, AttackPhase.returnPhase);
+      },
+    );
 
     test('Infinite multiplicative combo scaling and every 3rd hit special across weapons', () {
       final cfg = GameConfig.defaults();
@@ -188,10 +308,12 @@ void main() {
     test('Missing target (0 damage) resets combo and animation speed back to normal', () {
       final cfg = GameConfig.defaults();
       var dealDamage = true;
+      final hitLogs = <HitLogEntry>[];
       final ctrl = HeroCombatController(
         config: cfg,
         onEnterHitPhase: (_) => dealDamage,
         onUpdateHitPhase: (_) => dealDamage,
+        onHitLog: hitLogs.add,
       );
 
       // Attack #1 hits -> combo to Attack #2
@@ -213,18 +335,21 @@ void main() {
       }
       expect(ctrl.currentAttackDealtDamage, isFalse);
 
-      // Pressing J during missed Hit does NOT combo; resets speed to 1.0
+      // Pressing J during missed Hit does NOT combo; logs miss and resets speed to 1.0
       ctrl.requestAttack(AttackKind.fast);
       expect(ctrl.comboCount, 0);
       expect(ctrl.speedMultiplier, 1.0);
+      expect(hitLogs.last.category, HitLogCategory.miss);
     });
 
-    test('Missing Hit window resets combo and speed back to normal', () {
+    test('Missing Hit window resets combo and speed back to normal and logs too late', () {
       final cfg = GameConfig.defaults();
+      final hitLogs = <HitLogEntry>[];
       final ctrl = HeroCombatController(
         config: cfg,
         onEnterHitPhase: (_) => true,
         onUpdateHitPhase: (_) => true,
+        onHitLog: hitLogs.add,
       );
 
       ctrl.requestAttack(AttackKind.fast);
@@ -237,6 +362,7 @@ void main() {
       expect(ctrl.comboCount, 0);
       expect(ctrl.speedMultiplier, 1.0);
       expect(ctrl.phase, AttackPhase.idle);
+      expect(hitLogs.any((e) => e.category == HitLogCategory.tooLate), isTrue);
     });
 
     test(
@@ -276,6 +402,17 @@ void main() {
         reparsed.combo.speedIncreasePercent,
         original.combo.speedIncreasePercent,
       );
+      expect(
+        reparsed.combo.cancelHitOnEarlyPress,
+        original.combo.cancelHitOnEarlyPress,
+      );
+
+      // Verify false setting survives YAML serialization
+      final modified = original.copyWith(
+        combo: original.combo.copyWith(cancelHitOnEarlyPress: false),
+      );
+      final reparsedModified = GameConfig.fromYamlString(modified.toYamlString());
+      expect(reparsedModified.combo.cancelHitOnEarlyPress, isFalse);
       expect(
         reparsed.sword.strongAttack.damage,
         original.sword.strongAttack.damage,
@@ -449,6 +586,174 @@ void main() {
       move.syncHeldMask(WasdBits.w, movementLocked: false);
 
       expect(move.state, MovementState.walking);
+    });
+  });
+
+  group('Combat audio SFX triggers and forward-swing duration sync', () {
+    HeroComponent buildTestHero({
+      required GameConfig Function() configGetter,
+      required _RecordingAudioEngine audio,
+      required List<CombatTarget> targets,
+      required HeroCombatController combat,
+    }) {
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: RoomType.training,
+        arenaWidth: 1600,
+        arenaHeight: 1200,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      return HeroComponent(
+        startPos: Vector2(400, 400),
+        sprites: sprites,
+        audio: audio,
+        combat: combat,
+        movement: HeroMovementController(config: configGetter()),
+        configGetter: configGetter,
+        arenaGetter: () => arena,
+        targetsGetter: () => targets,
+        onHeroDied: () {},
+      );
+    }
+
+    test('Swing SFX fires exactly on entering forwardSwing and Hit SFX fires once per swing when hitting targets', () {
+      final cfg = GameConfig.defaults();
+      final audio = _RecordingAudioEngine();
+      final combat = HeroCombatController(config: cfg);
+      // Two targets in front of the hero (facing east by default)
+      final targets = <CombatTarget>[
+        _MockCombatTarget(position: Vector2(470, 400)),
+        _MockCombatTarget(position: Vector2(485, 415)),
+      ];
+      final hero = buildTestHero(
+        configGetter: () => cfg,
+        audio: audio,
+        targets: targets,
+        combat: combat,
+      );
+
+      combat.requestAttack(AttackKind.fast);
+      expect(combat.phase, AttackPhase.backSwing);
+      // Back swing must NOT trigger swing or hit SFX yet
+      hero.stepHero(cfg.sword.fastAttack.backSwing * 0.5, heldWasd: null);
+      expect(audio.swingDurations, isEmpty);
+      expect(audio.hitCount, 0);
+
+      // Cross into forwardSwing -> swing.mp3 plays for exact forwardSwing duration
+      hero.stepHero(cfg.sword.fastAttack.backSwing * 0.6, heldWasd: null);
+      expect(combat.phase, AttackPhase.forwardSwing);
+      expect(audio.swingDurations.length, 1);
+      expect(
+        audio.swingDurations.single,
+        closeTo(cfg.sword.fastAttack.forwardSwing, 1e-6),
+      );
+      expect(audio.hitCount, 0);
+
+      // Cross into Hit -> both targets struck, hit.mp3 plays ONCE for this swing
+      hero.stepHero(cfg.sword.fastAttack.forwardSwing + 0.01, heldWasd: null);
+      expect(combat.phase, AttackPhase.hit);
+      expect(audio.hitCount, 1);
+      expect((targets[0] as _MockCombatTarget).totalDamage, greaterThan(0));
+      expect((targets[1] as _MockCombatTarget).totalDamage, greaterThan(0));
+
+      // Additional ticks inside Hit do NOT replay hit.mp3
+      hero.stepHero(0.04, heldWasd: null);
+      expect(audio.hitCount, 1);
+    });
+
+    test('Missing all enemies plays Swing SFX during forwardSwing and plays NO Hit SFX', () {
+      final cfg = GameConfig.defaults();
+      final audio = _RecordingAudioEngine();
+      final combat = HeroCombatController(config: cfg);
+      // Target far out of range
+      final targets = <CombatTarget>[
+        _MockCombatTarget(position: Vector2(1100, 400)),
+      ];
+      final hero = buildTestHero(
+        configGetter: () => cfg,
+        audio: audio,
+        targets: targets,
+        combat: combat,
+      );
+
+      combat.requestAttack(AttackKind.fast);
+      // Step through entire swing cleanly
+      for (var i = 0; i < 40; i++) {
+        hero.stepHero(0.02, heldWasd: null);
+      }
+      expect(combat.phase, AttackPhase.idle);
+      expect(audio.swingDurations.length, 1);
+      expect(
+        audio.swingDurations.single,
+        closeTo(cfg.sword.fastAttack.forwardSwing, 1e-6),
+      );
+      expect(audio.hitCount, 0);
+    });
+
+    test('Changing forwardSwing duration and chaining combos passes exact updated duration to Swing SFX', () {
+      var cfg = GameConfig.defaults();
+      final audio = _RecordingAudioEngine();
+      final combat = HeroCombatController(config: cfg);
+      final targets = <CombatTarget>[
+        _MockCombatTarget(position: Vector2(470, 400)),
+      ];
+      final hero = buildTestHero(
+        configGetter: () => cfg,
+        audio: audio,
+        targets: targets,
+        combat: combat,
+      );
+
+      // 1. Slow configured forwardSwing (0.55s)
+      cfg = cfg.copyWith(
+        sword: cfg.sword.copyWith(
+          fastAttack: cfg.sword.fastAttack.copyWith(forwardSwing: 0.55),
+        ),
+      );
+      combat.updateConfig(cfg);
+
+      combat.requestAttack(AttackKind.fast);
+      hero.stepHero(cfg.sword.fastAttack.backSwing + 0.01, heldWasd: null);
+      expect(combat.phase, AttackPhase.forwardSwing);
+      expect(audio.swingDurations.last, closeTo(0.55, 1e-6));
+
+      // Advance into Hit and combo into Attack #2 (combo speed scales forwardSwing!)
+      hero.stepHero(0.56, heldWasd: null);
+      expect(combat.phase, AttackPhase.hit);
+      expect(audio.hitCount, 1);
+
+      combat.requestAttack(AttackKind.fast);
+      expect(combat.comboCount, 1);
+      final comboMult = 1.0 + cfg.combo.speedRate;
+
+      // Finish Return + Back Swing of Attack #2 -> forwardSwing plays at combo-scaled duration
+      hero.stepHero(combat.phaseDuration + 0.005, heldWasd: null);
+      expect(combat.phase, AttackPhase.backSwing);
+      hero.stepHero(combat.currentBackDuration + 0.005, heldWasd: null);
+      expect(combat.phase, AttackPhase.forwardSwing);
+      expect(audio.swingDurations.length, 2);
+      expect(audio.swingDurations.last, closeTo(0.55 / comboMult, 1e-6));
+
+      // Let Attack #2 finish back to idle, then change forwardSwing to ultra-fast 0.05s
+      for (var i = 0; i < 60; i++) {
+        hero.stepHero(0.02, heldWasd: null);
+      }
+      expect(combat.phase, AttackPhase.idle);
+
+      cfg = cfg.copyWith(
+        sword: cfg.sword.copyWith(
+          fastAttack: cfg.sword.fastAttack.copyWith(forwardSwing: 0.05),
+        ),
+      );
+      combat.updateConfig(cfg);
+
+      combat.requestAttack(AttackKind.fast);
+      hero.stepHero(cfg.sword.fastAttack.backSwing + 0.005, heldWasd: null);
+      expect(combat.phase, AttackPhase.forwardSwing);
+      expect(audio.swingDurations.length, 3);
+      expect(audio.swingDurations.last, closeTo(0.05, 1e-6));
     });
   });
 

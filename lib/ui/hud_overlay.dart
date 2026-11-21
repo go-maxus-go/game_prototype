@@ -27,70 +27,262 @@ class GameHudOverlay extends StatelessWidget {
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(12.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Stack(
               children: [
-                // Top Row: Room & HP | Stats | Controls & Config Toggle
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  runSpacing: 8,
-                  spacing: 8,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _buildHeroAndRoomCard(snap),
-                    _buildRoomTelemetryCard(snap),
-                    _buildRightControls(snap),
-                  ],
-                ),
-                if (snap.bannerMessage != null) ...[
-                  const SizedBox(height: 10),
-                  Center(
-                    child: IgnorePointer(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xDD1E1B2E),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: const Color(0xFFF59E0B),
-                            width: 1.2,
-                          ),
-                        ),
-                        child: Text(
-                          snap.bannerMessage!,
-                          style: const TextStyle(
-                            color: Color(0xFFFEF3C7),
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
+                    // Top Row: Room & HP | Stats | Controls & Config Toggle
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      runSpacing: 8,
+                      spacing: 8,
+                      children: [
+                        _buildHeroAndRoomCard(snap),
+                        _buildRoomTelemetryCard(snap),
+                        _buildRightControls(snap),
+                      ],
+                    ),
+                    if (snap.bannerMessage != null) ...[
+                      const SizedBox(height: 10),
+                      Center(
+                        child: IgnorePointer(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xDD1E1B2E),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: const Color(0xFFF59E0B),
+                                width: 1.2,
+                              ),
+                            ),
+                            child: Text(
+                              snap.bannerMessage!,
+                              style: const TextStyle(
+                                color: Color(0xFFFEF3C7),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
                           ),
                         ),
                       ),
+                    ],
+                    const Spacer(),
+                    // Bottom Center: Live 4-phase Combo Timeline + Weapon Bar
+                    Align(
+                      alignment: Alignment.bottomCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 700),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _buildPhaseTimelinePanel(snap),
+                            const SizedBox(height: 8),
+                            _buildWeaponAndControlsBar(snap),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ],
-                const Spacer(),
-                // Bottom Center: Live 4-phase Combo Timeline + Weapon Bar
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 700),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _buildPhaseTimelinePanel(snap),
-                        const SizedBox(height: 8),
-                        _buildWeaponAndControlsBar(snap),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
+                // Left-side Hit Timing Log (Training Room only)
+                if (snap.room == RoomType.training)
+                  Positioned(
+                    left: 0,
+                    top: 64,
+                    bottom: 180,
+                    child: _buildTrainingHitLogPanel(snap),
+                  ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildTrainingHitLogPanel(HudSnapshot snap) {
+    final entries = snap.hitLogs;
+
+    return Container(
+      width: 250,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xEB0D111A),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF334155), width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x66000000),
+            blurRadius: 10,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.timer_outlined, size: 14, color: Color(0xFFFBBF24)),
+                  SizedBox(width: 6),
+                  Text(
+                    'HIT TIMING LOG',
+                    style: TextStyle(
+                      color: Color(0xFFE2E8F0),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ],
+              ),
+              if (entries.isNotEmpty)
+                InkWell(
+                  canRequestFocus: false,
+                  onTap: () {
+                    game.clearHitLogs();
+                    onRestoreGameFocus();
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    child: Text(
+                      'CLEAR',
+                      style: TextStyle(
+                        color: Color(0xFF94A3B8),
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Press J/K during HIT phase to combo. Pressing early cancels attack!',
+            style: TextStyle(color: Color(0xFF64748B), fontSize: 9.5),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: entries.isEmpty
+                ? const Center(
+                    child: Text(
+                      'No attacks yet.\nAttack dummy to practice combo timing!',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Color(0xFF475569),
+                        fontSize: 10.5,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: entries.length,
+                    separatorBuilder: (context, index) => const SizedBox(height: 4),
+                    itemBuilder: (context, index) {
+                      final item = entries[index];
+                      return _buildHitLogItem(item);
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHitLogItem(HitLogEntry item) {
+    final (Color badgeBg, Color badgeFg, Color border) = switch (item.category) {
+      HitLogCategory.tooEarly => (
+        const Color(0x33EF4444),
+        const Color(0xFFF87171),
+        const Color(0xFFEF4444),
+      ),
+      HitLogCategory.tooLate => (
+        const Color(0x33F97316),
+        const Color(0xFFFB923C),
+        const Color(0xFFF97316),
+      ),
+      HitLogCategory.combo => (
+        const Color(0x3338BDF8),
+        const Color(0xFF38BDF8),
+        const Color(0xFF0284C7),
+      ),
+      HitLogCategory.miss => (
+        const Color(0x3364748B),
+        const Color(0xFF94A3B8),
+        const Color(0xFF475569),
+      ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFF161B26),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: border.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(color: border, width: 0.8),
+                ),
+                child: Text(
+                  item.category.label,
+                  style: TextStyle(
+                    color: badgeFg,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${item.weapon.label} ${item.kind == AttackKind.fast ? 'J' : 'K'}',
+                style: const TextStyle(
+                  color: Color(0xFFCBD5E1),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${item.timestampSeconds.toStringAsFixed(1)}s',
+                style: const TextStyle(
+                  color: Color(0xFF64748B),
+                  fontSize: 9,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            item.message,
+            style: const TextStyle(
+              color: Color(0xFFE2E8F0),
+              fontSize: 10,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

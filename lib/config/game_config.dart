@@ -387,16 +387,19 @@ class ComboConfig {
   const ComboConfig({
     required this.speedIncreasePercent,
     required this.specialEveryNthHit,
+    this.cancelHitOnEarlyPress = true,
   });
 
   final double speedIncreasePercent;
   final int specialEveryNthHit;
+  final bool cancelHitOnEarlyPress;
 
   double get speedRate => speedIncreasePercent / 100.0;
 
   ComboConfig copyWith({
     double? speedIncreasePercent,
     int? specialEveryNthHit,
+    bool? cancelHitOnEarlyPress,
   }) {
     return ComboConfig(
       speedIncreasePercent: (speedIncreasePercent ?? this.speedIncreasePercent)
@@ -405,6 +408,8 @@ class ComboConfig {
         2,
         20,
       ),
+      cancelHitOnEarlyPress:
+          cancelHitOnEarlyPress ?? this.cancelHitOnEarlyPress,
     );
   }
 
@@ -427,6 +432,11 @@ class ComboConfig {
         fallback.specialEveryNthHit,
         min: 2,
         max: 20,
+      ),
+      cancelHitOnEarlyPress: _readBool(
+        map,
+        'cancelHitOnEarlyPress',
+        fallback.cancelHitOnEarlyPress,
       ),
     );
   }
@@ -843,7 +853,7 @@ class GameConfig {
         hitboxRadius: 20.0,
         invulnerabilitySeconds: 0.35,
       ),
-      combo: ComboConfig(speedIncreasePercent: 12.0, specialEveryNthHit: 3),
+      combo: ComboConfig(speedIncreasePercent: 12.0, specialEveryNthHit: 3, cancelHitOnEarlyPress: true),
       sword: WeaponConfig(
         type: WeaponType.sword,
         range: 105.0,
@@ -1004,6 +1014,7 @@ hero:
 combo:
   speedIncreasePercent: ${_fmt(combo.speedIncreasePercent)}
   specialEveryNthHit: ${combo.specialEveryNthHit}
+  cancelHitOnEarlyPress: ${combo.cancelHitOnEarlyPress}
 
 weapons:
   sword:
@@ -1103,6 +1114,22 @@ int _readInt(
   if (min != null && parsed < min) parsed = min;
   if (max != null && parsed > max) parsed = max;
   return parsed;
+}
+
+bool _readBool(
+  Map<dynamic, dynamic>? map,
+  String key,
+  bool fallback,
+) {
+  if (map == null || !map.containsKey(key)) return fallback;
+  final raw = map[key];
+  if (raw is bool) return raw;
+  if (raw is String) {
+    final lower = raw.trim().toLowerCase();
+    if (lower == 'true' || lower == 'yes' || lower == '1') return true;
+    if (lower == 'false' || lower == 'no' || lower == '0') return false;
+  }
+  return fallback;
 }
 
 String _fmt(double v) {

@@ -1,3 +1,4 @@
+import '../audio/combat_audio.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -41,6 +42,7 @@ class HudSnapshot {
     required this.currentSwingDealtDamage,
     required this.nextComboIsSpecial,
     required this.feedback,
+    required this.hitLogs,
     required this.dummyHp,
     required this.dummyMaxHp,
     required this.dummyDps,
@@ -73,6 +75,7 @@ class HudSnapshot {
   final bool currentSwingDealtDamage;
   final bool nextComboIsSpecial;
   final CombatFeedback feedback;
+  final List<HitLogEntry> hitLogs;
 
   // Training room telemetry
   final double dummyHp;
@@ -94,7 +97,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   CombatPrototypeGame({
     required GameConfig initialConfig,
     required this.initialYamlSource,
-  }) : _config = initialConfig;
+    CombatAudioEngine? audioEngine,
+  }) : _config = initialConfig,
+       audio = audioEngine ?? createCombatAudioEngine();
+
+  final CombatAudioEngine audio;
 
   static const double minCameraZoom = 0.40;
   static const double maxCameraZoom = 2.50;
@@ -117,6 +124,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   final List<Component> _roomProps = [];
 
   final math.Random _rng = math.Random();
+
+  // Hit log for practice/training room feedback
+  final List<HitLogEntry> _trainingHitLogs = [];
+  List<HitLogEntry> get trainingHitLogs => List.unmodifiable(_trainingHitLogs);
 
   // Camera zoom & cached camera viewport rect in world coordinates (updated once per frame)
   double _cameraZoom = 1.0;
@@ -156,9 +167,12 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   Future<void> onLoad() async {
     await super.onLoad();
     sprites = SpriteBank(images);
-    await sprites.loadAll();
+    await Future.wait([sprites.loadAll(), audio.initialize()]);
 
-    combat = HeroCombatController(config: _config);
+    combat = HeroCombatController(
+      config: _config,
+      onHitLog: _handleHitLog,
+    );
     movement = HeroMovementController(config: _config);
     hero = HeroComponent(
       startPos: Vector2(400, 420),
@@ -169,6 +183,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       arenaGetter: () => _arena!,
       targetsGetter: _activeCombatTargets,
       onHeroDied: _handleHeroDied,
+      audio: audio,
     );
 
     await world.add(hero);
@@ -178,6 +193,21 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
     _loadRoom(RoomType.training, initialEntry: true);
     isReady = true;
+    _pushHud(force: true);
+  }
+
+  void _handleHitLog(HitLogEntry entry) {
+    if (currentRoom == RoomType.training) {
+      _trainingHitLogs.insert(0, entry);
+      if (_trainingHitLogs.length > 30) {
+        _trainingHitLogs.removeLast();
+      }
+      _pushHud(force: true);
+    }
+  }
+
+  void clearHitLogs() {
+    _trainingHitLogs.clear();
     _pushHud(force: true);
   }
 
@@ -329,6 +359,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     bool initialEntry = false,
     bool preserveHeroFraction = false,
   }) {
+    audio.stopSwing();
     Vector2? oldRel;
     if (preserveHeroFraction && _arena != null) {
       oldRel = Vector2(
@@ -634,6 +665,8 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       return KeyEventResult.ignored;
     }
 
+    audio.unlock();
+
     _heldLogical
       ..clear()
       ..addAll(keysPressed);
@@ -712,12 +745,14 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
   void triggerAttackFromUi(AttackKind kind) {
     if (!isReady) return;
+    audio.unlock();
     combat.requestAttack(kind, heldWasd: _currentHeldWasd);
     _pushHud(force: true);
   }
 
   void triggerWeaponSwitchFromUi(WeaponType weapon) {
     if (!isReady) return;
+    audio.unlock();
     combat.requestWeaponSwitch(weapon);
     _pushHud(force: true);
   }
@@ -769,6 +804,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       combat.comboCount,
       combat.isComboEligibleInHitWindow,
       combat.lastFeedback,
+      _trainingHitLogs.length,
       _battleKills,
       _monsters.length,
       _battleSpawnCount,
@@ -813,6 +849,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         currentSwingDealtDamage: false,
         nextComboIsSpecial: false,
         feedback: CombatFeedback.none,
+        hitLogs: const [],
         dummyHp: 5000,
         dummyMaxHp: 5000,
         dummyDps: 0,
@@ -856,6 +893,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
           combat.currentAttackDealtDamage && !combat.comboWindowLockedOut,
       nextComboIsSpecial: nextIsSpecial,
       feedback: combat.lastFeedback,
+      hitLogs: List.unmodifiable(_trainingHitLogs),
       dummyHp: _dummy?.hp ?? _config.trainingRoom.dummyHp,
       dummyMaxHp: _dummy?.maxHp ?? _config.trainingRoom.dummyHp,
       dummyDps: _dummy?.recentDps ?? 0.0,

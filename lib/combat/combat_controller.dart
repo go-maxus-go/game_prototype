@@ -67,13 +67,45 @@ enum CombatFeedback {
   none(''),
   comboTriggered('COMBO!'),
   specialTriggered('3RD COMBO SPECIAL!'),
-  tooEarlyComboDropped('TOO EARLY — COMBO DROPPED'),
-  windowMissed('COMBO WINDOW MISSED'),
-  missedTargetReset('NO HIT — COMBO RESET'),
+  tooEarlyComboDropped('TOO EARLY — CANCELLED'),
+  windowMissed('TOO LATE'),
+  missedTargetReset('MISS — NO TARGET'),
   weaponSwitched('WEAPON SWITCHED');
 
   const CombatFeedback(this.label);
   final String label;
+}
+
+/// Category of timing / outcome for hit log entries in the practice room.
+enum HitLogCategory {
+  tooEarly('TOO EARLY'),
+  tooLate('TOO LATE'),
+  combo('COMBO'),
+  miss('MISS');
+
+  const HitLogCategory(this.label);
+  final String label;
+}
+
+/// A structured record of an attack timing / outcome event for the practice room log.
+class HitLogEntry {
+  const HitLogEntry({
+    required this.id,
+    required this.category,
+    required this.message,
+    required this.weapon,
+    required this.kind,
+    required this.comboCount,
+    required this.timestampSeconds,
+  });
+
+  final int id;
+  final HitLogCategory category;
+  final String message;
+  final WeaponType weapon;
+  final AttackKind kind;
+  final int comboCount;
+  final double timestampSeconds;
 }
 
 class QueuedAttack {
@@ -129,11 +161,17 @@ class HeroCombatController {
     required this._config,
     this.onEnterHitPhase,
     this.onUpdateHitPhase,
+    this.onEnterForwardSwing,
     this.onSwingStarted,
     this.onFeedback,
+    this.onHitLog,
   });
 
   GameConfig _config;
+  void Function(ActiveSwingSpec swing, double forwardDuration)? onEnterForwardSwing;
+  void Function(HitLogEntry entry)? onHitLog;
+  int _hitLogCounter = 0;
+  double _sessionTime = 0.0;
   GameConfig get config => _config;
 
   /// Called immediately upon entering the `hit` phase (and each update during `hit`)
@@ -296,11 +334,29 @@ class HeroCombatController {
     }
 
     if (phase == AttackPhase.backSwing || phase == AttackPhase.forwardSwing) {
-      // Pressing attack before the Hit animation window drops the combo immediately
-      // and locks out combo chaining on the current swing!
-      _dropComboImmediately();
-      comboWindowLockedOut = true;
-      _emitFeedback(CombatFeedback.tooEarlyComboDropped);
+      if (_config.combo.cancelHitOnEarlyPress) {
+        // Cancel hit if the player presses hit before the hit animation:
+        // The current attack is cancelled, combo resets back to normal speed,
+        // and attack immediately restarts from frame 0 (start frame).
+        comboCount = 0;
+        speedMultiplier = 1.0;
+        _emitHitLog(
+          category: HitLogCategory.tooEarly,
+          message: 'Too early! Attack cancelled & restarted from frame 0',
+        );
+        _emitFeedback(CombatFeedback.tooEarlyComboDropped);
+        _startSwing(kind: kind, dashDir: heldWasd);
+      } else {
+        // Ignore missed input, proceed with current attack/hit, but break combo.
+        _dropComboImmediately();
+        comboWindowLockedOut = true;
+        _emitHitLog(
+          category: HitLogCategory.tooEarly,
+          message:
+              'Too early! Input ignored — proceeding with hit, combo dropped',
+        );
+        _emitFeedback(CombatFeedback.tooEarlyComboDropped);
+      }
       return;
     }
 
@@ -347,6 +403,15 @@ class HeroCombatController {
         phaseElapsed = 0.0;
         phaseDuration = currentReturnDuration;
 
+        final isSpecial =
+            comboCount > 0 &&
+            ((comboCount + 1) % _config.combo.specialEveryNthHit == 0);
+        _emitHitLog(
+          category: HitLogCategory.combo,
+          message: isSpecial
+              ? 'Combo x${comboCount + 1}! (${speedMultiplier.toStringAsFixed(2)}x) SPECIAL 3RD HIT!'
+              : 'Combo x${comboCount + 1}! (${speedMultiplier.toStringAsFixed(2)}x speed)',
+        );
         _emitFeedback(CombatFeedback.comboTriggered);
       } else {
         // Missed all enemies (no damage dealt): next attack does NOT become part of the combo
@@ -357,6 +422,10 @@ class HeroCombatController {
           dashDirection: heldWasd,
           isCombo: false,
         );
+        _emitHitLog(
+          category: HitLogCategory.miss,
+          message: 'Miss! No enemy hit — combo reset to 1.0x',
+        );
         _emitFeedback(CombatFeedback.missedTargetReset);
       }
       return;
@@ -365,33 +434,45 @@ class HeroCombatController {
     if (phase == AttackPhase.returnPhase) {
       if (_queuedNextAttack != null) {
         // Player is transitioning into a queued combo attack and pressed again
-        // before the next Hit window -> drop the combo back to normal speed!
-        if (_queuedNextAttack!.isCombo) {
+        // before the next Hit window.
+        if (_config.combo.cancelHitOnEarlyPress) {
+          // Cancels attack immediately back to frame 0!
+          comboCount = 0;
+          speedMultiplier = 1.0;
+          _queuedNextAttack = null;
+          _emitHitLog(
+            category: HitLogCategory.tooEarly,
+            message: 'Too early! Attack cancelled & restarted from frame 0',
+          );
+          _emitFeedback(CombatFeedback.tooEarlyComboDropped);
+          _startSwing(kind: kind, dashDir: heldWasd);
+        } else {
+          // Ignore missed input, let queued attack proceed into its swing, but break combo chain.
           _dropComboImmediately();
           _queuedNextAttack = QueuedAttack(
             kind: _queuedNextAttack!.kind,
             dashDirection: _queuedNextAttack!.dashDirection,
             isCombo: false,
           );
+          comboWindowLockedOut = true;
+          _emitHitLog(
+            category: HitLogCategory.tooEarly,
+            message:
+                'Too early! Input ignored — proceeding with hit, combo dropped',
+          );
+          _emitFeedback(CombatFeedback.tooEarlyComboDropped);
         }
-        _emitFeedback(CombatFeedback.tooEarlyComboDropped);
         return;
       }
+
       // Hit window was already missed (comboCount is already 0).
-      // Allow a small late-recovery buffer (last 90ms of Return) to start a fresh NON-combo attack
-      // cleanly right when Return finishes so rapid non-combo presses still feel responsive.
-      final remaining = phaseDuration - phaseElapsed;
-      if (remaining <= 0.09) {
-        comboCount = 0;
-        speedMultiplier = 1.0;
-        _queuedNextAttack = QueuedAttack(
-          kind: kind,
-          dashDirection: heldWasd,
-          isCombo: false,
-        );
-      } else {
-        _emitFeedback(CombatFeedback.tooEarlyComboDropped);
-      }
+      _emitHitLog(
+        category: HitLogCategory.tooLate,
+        message: 'Too late! Hit window elapsed — starting fresh attack',
+      );
+      comboCount = 0;
+      speedMultiplier = 1.0;
+      _startSwing(kind: kind, dashDir: heldWasd);
     }
   }
 
@@ -429,6 +510,7 @@ class HeroCombatController {
   }
 
   void update(double dt, {Direction8? heldWasd}) {
+    _sessionTime += dt;
     if (feedbackTimer > 0) {
       feedbackTimer = math.max(0.0, feedbackTimer - dt);
       if (feedbackTimer == 0) {
@@ -476,6 +558,9 @@ class HeroCombatController {
         phase = AttackPhase.forwardSwing;
         phaseElapsed = 0.0;
         phaseDuration = currentForwardDuration;
+        if (activeSwing != null) {
+          onEnterForwardSwing?.call(activeSwing!, currentForwardDuration);
+        }
       case AttackPhase.forwardSwing:
         phase = AttackPhase.hit;
         phaseElapsed = 0.0;
@@ -490,7 +575,16 @@ class HeroCombatController {
         if (_queuedNextAttack == null) {
           // Player missed the Hit window -> combo breaks and animation time resets.
           if (hadComboOrHit && comboCount > 0) {
+            _emitHitLog(
+              category: HitLogCategory.tooLate,
+              message: 'Too late! Combo window missed — combo ended',
+            );
             _emitFeedback(CombatFeedback.windowMissed);
+          } else if (!currentAttackDealtDamage) {
+            _emitHitLog(
+              category: HitLogCategory.miss,
+              message: 'Miss! No enemy was struck',
+            );
           }
           comboCount = 0;
           speedMultiplier = 1.0;
@@ -632,6 +726,23 @@ class HeroCombatController {
       case AttackPhase.returnPhase:
         return (10 + p * 4.99).floor().clamp(10, 14);
     }
+  }
+
+  void _emitHitLog({
+    required HitLogCategory category,
+    required String message,
+  }) {
+    _hitLogCounter += 1;
+    final entry = HitLogEntry(
+      id: _hitLogCounter,
+      category: category,
+      message: message,
+      weapon: activeWeapon,
+      kind: currentAttackKind,
+      comboCount: comboCount,
+      timestampSeconds: _sessionTime,
+    );
+    onHitLog?.call(entry);
   }
 
   void _emitFeedback(CombatFeedback fb) {

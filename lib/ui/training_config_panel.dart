@@ -275,6 +275,18 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                 ),
               ),
             ),
+            _checkboxRow(
+              label: 'Cancel hit on early press',
+              description: cfg.combo.cancelHitOnEarlyPress
+                  ? 'Checked: Cancels current attack and restarts immediately from frame 0'
+                  : 'Unchecked: Ignores missed input, proceeds with hit, but breaks combo',
+              value: cfg.combo.cancelHitOnEarlyPress,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  combo: cfg.combo.copyWith(cancelHitOnEarlyPress: v),
+                ),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 10),
@@ -712,6 +724,68 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
           const SizedBox(height: 4),
           ...children,
         ],
+      ),
+    );
+  }
+
+  Widget _checkboxRow({
+    required String label,
+    required String description,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 2),
+      child: InkWell(
+        onTap: () => onChanged(!value),
+        borderRadius: BorderRadius.circular(6),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                height: 20,
+                width: 20,
+                child: Checkbox(
+                  value: value,
+                  activeColor: const Color(0xFF38BDF8),
+                  checkColor: Colors.black,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  onChanged: (v) {
+                    if (v != null) onChanged(v);
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        color: Color(0xFFCBD5E1),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      description,
+                      style: const TextStyle(
+                        color: Color(0xFF94A3B8),
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w500,
+                        height: 1.25,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
