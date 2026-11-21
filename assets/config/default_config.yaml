@@ -12,6 +12,8 @@ hero:
   chordGraceSeconds: 0.11
   # Movement control mode: instant8Way | smoothTurn | tankSteer | momentumDrift
   movementMode: instant8Way
+  # Toggle Always Run live in-game with hotkey O
+  alwaysRun: false
   turnTimePer45Seconds: 0.20
   driftResponsiveness: 6.5
   hitboxRadius: 20.0

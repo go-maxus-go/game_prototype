@@ -76,6 +76,9 @@ class HeroMovementController {
   GameConfig _config;
   GameConfig get config => _config;
   HeroMovementMode get mode => _config.hero.movementMode;
+  bool get alwaysRun => _config.hero.alwaysRun;
+  MovementState get _defaultMoveState =>
+      _config.hero.alwaysRun ? MovementState.running : MovementState.walking;
 
   MovementState state = MovementState.idle;
 
@@ -277,16 +280,36 @@ class HeroMovementController {
 
   void updateConfig(GameConfig newConfig) {
     final prevMode = _config.hero.movementMode;
+    final prevAlwaysRun = _config.hero.alwaysRun;
     _config = newConfig;
     if (prevMode != newConfig.hero.movementMode) {
       _momentumVelocity.setZero();
       _pendingDashBit = 0;
       _pendingDashDeadline = -100.0;
       _dashIsBackstep = false;
+      _clearTapHistory();
       if (state == MovementState.dashing) {
         state = MovementState.idle;
       }
       _reconcileNonDashState();
+    } else if (prevAlwaysRun != newConfig.hero.alwaysRun &&
+        state != MovementState.dashing) {
+      if (newConfig.hero.alwaysRun) {
+        if (state == MovementState.walking) {
+          final canUpgrade = switch (mode) {
+            HeroMovementMode.tankSteer =>
+              (_heldMask & WasdBits.w) != 0 && (_heldMask & WasdBits.s) == 0,
+            HeroMovementMode.momentumDrift => heldDirection != null,
+            HeroMovementMode.instant8Way ||
+            HeroMovementMode.smoothTurn => heldDirection != null,
+          };
+          if (canUpgrade) {
+            state = MovementState.running;
+          }
+        }
+      } else if (state == MovementState.running) {
+        state = MovementState.walking;
+      }
     }
   }
 
@@ -549,7 +572,7 @@ class HeroMovementController {
         }
         _facingAngleRadians = dir.angleRadians;
         if (state == MovementState.idle) {
-          state = MovementState.walking;
+          state = _defaultMoveState;
         }
       case HeroMovementMode.smoothTurn:
         final dir = heldDirection;
@@ -560,14 +583,14 @@ class HeroMovementController {
         // Notice: do NOT snap _facingAngleRadians here — let update() smoothly
         // rotate the movement arrow toward dir.angleRadians over turnTimePer45Seconds!
         if (state == MovementState.idle) {
-          state = MovementState.walking;
+          state = _defaultMoveState;
         }
       case HeroMovementMode.tankSteer:
         final wHeld = (_heldMask & WasdBits.w) != 0;
         final sHeld = (_heldMask & WasdBits.s) != 0;
         if (wHeld && !sHeld) {
           if (state == MovementState.idle) {
-            state = MovementState.walking;
+            state = _defaultMoveState;
           }
         } else if (sHeld && !wHeld) {
           state = MovementState.walking;
@@ -578,7 +601,7 @@ class HeroMovementController {
         final dir = heldDirection;
         if (dir != null) {
           if (state == MovementState.idle) {
-            state = MovementState.walking;
+            state = _defaultMoveState;
           }
         } else if (state == MovementState.running) {
           // Released keys while sprinting -> coast down smoothly in walking/braking state
@@ -720,7 +743,7 @@ class HeroMovementController {
     }
     _facingAngleRadians = dir.angleRadians;
     if (state == MovementState.idle) {
-      state = MovementState.walking;
+      state = _defaultMoveState;
     }
     final speed = state == MovementState.running
         ? _config.hero.runSpeed
@@ -739,7 +762,7 @@ class HeroMovementController {
     }
 
     if (state == MovementState.idle) {
-      state = MovementState.walking;
+      state = _defaultMoveState;
     }
 
     final startAngle = _facingAngleRadians;
@@ -781,7 +804,7 @@ class HeroMovementController {
 
     if (wHeld && !sHeld) {
       if (state == MovementState.idle) {
-        state = MovementState.walking;
+        state = _defaultMoveState;
       }
       final speed = state == MovementState.running
           ? _config.hero.runSpeed
@@ -804,7 +827,7 @@ class HeroMovementController {
     final Vector2 targetVel;
     if (dir != null) {
       if (state == MovementState.idle) {
-        state = MovementState.walking;
+        state = _defaultMoveState;
       }
       final speed = state == MovementState.running
           ? _config.hero.runSpeed

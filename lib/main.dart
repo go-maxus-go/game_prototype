@@ -87,9 +87,17 @@ class _GameScreenState extends State<GameScreen> {
     if (_isConfigOpen && _game.hudNotifier.value.room == RoomType.battle) {
       setState(() {
         _isConfigOpen = false;
+        _config = _game.config;
       });
       _game.setTextInputCaptured(false);
       _restoreGameFocus();
+      return;
+    }
+    // Keep TrainingConfigPanel synced with live hotkey toggles (e.g. O for Always Run)
+    if (!identical(_config, _game.config)) {
+      setState(() {
+        _config = _game.config;
+      });
     }
   }
 

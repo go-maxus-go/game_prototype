@@ -521,6 +521,7 @@ class HeroConfig {
     this.doubleTapWindowSeconds = 0.30,
     this.chordGraceSeconds = 0.11,
     this.movementMode = HeroMovementMode.instant8Way,
+    this.alwaysRun = false,
     this.turnTimePer45Seconds = 0.20,
     this.driftResponsiveness = 6.5,
     required this.hitboxRadius,
@@ -535,6 +536,7 @@ class HeroConfig {
   final double doubleTapWindowSeconds;
   final double chordGraceSeconds;
   final HeroMovementMode movementMode;
+  final bool alwaysRun;
   final double turnTimePer45Seconds;
   final double driftResponsiveness;
   final double hitboxRadius;
@@ -549,6 +551,7 @@ class HeroConfig {
     double? doubleTapWindowSeconds,
     double? chordGraceSeconds,
     HeroMovementMode? movementMode,
+    bool? alwaysRun,
     double? turnTimePer45Seconds,
     double? driftResponsiveness,
     double? hitboxRadius,
@@ -570,6 +573,7 @@ class HeroConfig {
         0.30,
       ),
       movementMode: movementMode ?? this.movementMode,
+      alwaysRun: alwaysRun ?? this.alwaysRun,
       turnTimePer45Seconds: (turnTimePer45Seconds ?? this.turnTimePer45Seconds)
           .clamp(0.05, 0.60),
       driftResponsiveness: (driftResponsiveness ?? this.driftResponsiveness)
@@ -622,6 +626,7 @@ class HeroConfig {
         map['movementMode']?.toString(),
         fallback.movementMode,
       ),
+      alwaysRun: _readBool(map, 'alwaysRun', fallback.alwaysRun),
       turnTimePer45Seconds: _readDouble(
         map,
         'turnTimePer45Seconds',
@@ -1454,6 +1459,7 @@ hero:
   doubleTapWindowSeconds: ${_fmt(hero.doubleTapWindowSeconds)}
   chordGraceSeconds: ${_fmt(hero.chordGraceSeconds)}
   movementMode: ${hero.movementMode.yamlKey}
+  alwaysRun: ${hero.alwaysRun}
   turnTimePer45Seconds: ${_fmt(hero.turnTimePer45Seconds)}
   driftResponsiveness: ${_fmt(hero.driftResponsiveness)}
   hitboxRadius: ${_fmt(hero.hitboxRadius)}

@@ -17,6 +17,7 @@ import 'package:combat_prototype/ui/training_config_panel.dart';
 import 'package:flame/cache.dart';
 import 'package:flame/components.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _RecordingAudioEngine implements CombatAudioEngine {
@@ -1496,6 +1497,172 @@ void main() {
       expect(game.activeHealthPacks, isEmpty);
 
       rec.endRecording().dispose();
+    });
+  });
+
+  group('Always Run toggle (Hotkey O)', () {
+    test('Always Run moves immediately at runSpeed across all 4 movement modes and toggles live mid-walk', () {
+      var cfg = GameConfig.defaults().copyWith(
+        hero: GameConfig.defaults().hero.copyWith(
+          walkSpeed: 180.0,
+          runSpeed: 340.0,
+          dashDistance: 120.0,
+          dashDuration: 0.20,
+          alwaysRun: false,
+        ),
+      );
+      final move = HeroMovementController(config: cfg);
+
+      // 1. Live toggle OFF -> ON -> OFF mid-walk in Instant 8-Way
+      move.syncHeldMask(WasdBits.d, movementLocked: false);
+      expect(move.state, MovementState.walking);
+      expect(move.update(0.10, movementLocked: false).x, closeTo(18.0, 1e-4));
+
+      cfg = cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: true));
+      move.updateConfig(cfg);
+      expect(move.state, MovementState.running);
+      expect(move.update(0.10, movementLocked: false).x, closeTo(34.0, 1e-4));
+
+      cfg = cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: false));
+      move.updateConfig(cfg);
+      expect(move.state, MovementState.walking);
+      expect(move.update(0.10, movementLocked: false).x, closeTo(18.0, 1e-4));
+
+      // 2. Always Run ON from idle across Smooth Turn, Tank Steer, and Momentum Drift
+      cfg = cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: true));
+      move.updateConfig(cfg);
+      move.syncHeldMask(0, movementLocked: false);
+
+      // Smooth Turn
+      cfg = cfg.copyWith(
+        hero: cfg.hero.copyWith(movementMode: HeroMovementMode.smoothTurn),
+      );
+      move.updateConfig(cfg);
+      move.facing = Direction8.east;
+      move.syncHeldMask(WasdBits.d, movementLocked: false);
+      expect(move.state, MovementState.running);
+      expect(move.update(0.10, movementLocked: false).x, closeTo(34.0, 1e-4));
+
+      // Tank Steer: W immediately runs at runSpeed, S still backpedals at 65% walkSpeed
+      move.syncHeldMask(0, movementLocked: false);
+      cfg = cfg.copyWith(
+        hero: cfg.hero.copyWith(movementMode: HeroMovementMode.tankSteer),
+      );
+      move.updateConfig(cfg);
+      move.facing = Direction8.east;
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      expect(move.state, MovementState.running);
+      expect(move.update(0.10, movementLocked: false).x, closeTo(34.0, 1e-4));
+      move.syncHeldMask(WasdBits.s, movementLocked: false);
+      expect(move.state, MovementState.walking);
+      expect(
+        move.update(0.10, movementLocked: false).x,
+        closeTo(-180.0 * 0.65 * 0.10, 1e-4),
+      );
+
+      // Momentum Drift: accelerates toward runSpeed (exceeds walkSpeed quickly)
+      move.syncHeldMask(0, movementLocked: false);
+      cfg = cfg.copyWith(
+        hero: cfg.hero.copyWith(
+          movementMode: HeroMovementMode.momentumDrift,
+          driftResponsiveness: 10.0,
+        ),
+      );
+      move.updateConfig(cfg);
+      move.syncHeldMask(WasdBits.d, movementLocked: false);
+      expect(move.state, MovementState.running);
+      for (var i = 0; i < 20; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.momentumVelocity.x, greaterThan(300.0));
+    });
+
+    test('Hotkey O toggles Always Run in CombatPrototypeGame and YAML round-trips alwaysRun', () {
+      final cfg = GameConfig.defaults();
+      expect(cfg.hero.alwaysRun, isFalse);
+
+      final parsedTrue = GameConfig.fromYamlString(
+        cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: true)).toYamlString(),
+      );
+      expect(parsedTrue.hero.alwaysRun, isTrue);
+
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: RoomType.training,
+        arenaWidth: 1280,
+        arenaHeight: 820,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      game.combat = HeroCombatController(config: cfg);
+      game.movement = HeroMovementController(config: cfg);
+      game.hero = HeroComponent(
+        startPos: Vector2(400, 400),
+        sprites: sprites,
+        combat: game.combat,
+        movement: game.movement,
+        configGetter: () => game.config,
+        arenaGetter: () => arena,
+        targetsGetter: () => const [],
+        onHeroDied: () {},
+      );
+      game.isReady = true;
+
+      const oDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyO,
+        logicalKey: LogicalKeyboardKey.keyO,
+        timeStamp: Duration(milliseconds: 100),
+      );
+      game.onKeyEvent(oDown, {LogicalKeyboardKey.keyO});
+      expect(game.config.hero.alwaysRun, isTrue);
+      expect(game.movement.alwaysRun, isTrue);
+      expect(game.hudNotifier.value.alwaysRun, isTrue);
+
+      // Second O press toggles back OFF
+      game.onKeyEvent(oDown, {LogicalKeyboardKey.keyO});
+      expect(game.config.hero.alwaysRun, isFalse);
+      expect(game.movement.alwaysRun, isFalse);
+      expect(game.hudNotifier.value.alwaysRun, isFalse);
+    });
+
+    testWidgets('HUD Always Run pill toggles state and lays out cleanly without overflow', (
+      tester,
+    ) async {
+      final cfg = GameConfig.defaults();
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GameHudOverlay(
+              game: game,
+              isConfigOpen: false,
+              onToggleConfig: () {},
+              onRestoreGameFocus: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('[O] RUN: OFF'), findsOneWidget);
+
+      await tester.tap(find.text('[O] RUN: OFF'));
+      await tester.pumpAndSettle();
+      expect(game.config.hero.alwaysRun, isTrue);
+      expect(find.text('[O] RUN: ON'), findsOneWidget);
+
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
     });
   });
 }

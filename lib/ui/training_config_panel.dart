@@ -294,6 +294,16 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                   ),
                 ),
               ),
+            _checkboxRow(
+              label: 'Always Run (Hotkey: O)',
+              description: cfg.hero.alwaysRun
+                  ? 'ON: Moving immediately runs at Run Speed (2x tap still dashes)'
+                  : 'OFF: Normal Walk Speed (double-tap + hold to run)',
+              value: cfg.hero.alwaysRun,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: v)),
+              ),
+            ),
             _sliderRow(
               label: 'Walk Speed',
               valueText: '${cfg.hero.walkSpeed.toStringAsFixed(0)} px/s',

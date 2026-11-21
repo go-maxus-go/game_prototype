@@ -948,6 +948,7 @@ class GameHudOverlay extends StatelessWidget {
             ),
           ),
         ),
+        _buildAlwaysRunToggle(snap),
         _buildZoomControl(snap),
         if (snap.room == RoomType.training)
           ElevatedButton.icon(
@@ -974,16 +975,65 @@ class GameHudOverlay extends StatelessWidget {
     );
   }
 
+  Widget _buildAlwaysRunToggle(HudSnapshot snap) {
+    final active = snap.alwaysRun;
+    return Tooltip(
+      message: 'Toggle Always Run (Hotkey: O)',
+      child: InkWell(
+        canRequestFocus: false,
+        borderRadius: BorderRadius.circular(10),
+        onTap: () {
+          game.toggleAlwaysRun();
+          onRestoreGameFocus();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: active ? const Color(0x3306B6D4) : const Color(0xCC11131A),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: active ? const Color(0xFF22D3EE) : const Color(0xFF334155),
+              width: active ? 1.4 : 1.0,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                active ? Icons.directions_run : Icons.directions_walk,
+                size: 14,
+                color: active
+                    ? const Color(0xFF67E8F9)
+                    : const Color(0xFF94A3B8),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                active ? '[O] RUN: ON' : '[O] RUN: OFF',
+                style: TextStyle(
+                  color: active
+                      ? const Color(0xFF67E8F9)
+                      : const Color(0xFFCBD5E1),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   String _controlsHintText(HeroMovementMode mode) {
     switch (mode) {
       case HeroMovementMode.instant8Way:
-        return 'WASD: Walk • 2x WASD: Dash/Run • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom';
+        return 'WASD: Move • 2x: Dash • J/K/L: Atk • 1-3: Wpn';
       case HeroMovementMode.smoothTurn:
-        return 'WASD: Steer Arrow • 2x WASD: Dash/Run • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom';
+        return 'WASD: Steer • 2x: Dash • J/K/L: Atk • 1-3: Wpn';
       case HeroMovementMode.tankSteer:
-        return 'W/S: Move • A/D: Turn • 2x W/S: Dash • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom';
+        return 'W/S: Move • A/D: Turn • J/K/L: Atk • 1-3: Wpn';
       case HeroMovementMode.momentumDrift:
-        return 'WASD: Drift • 2x WASD: Dash/Run • J/K/L: Attack • 1/2/3: Weapon • +/-: Zoom';
+        return 'WASD: Drift • 2x: Dash • J/K/L: Atk • 1-3: Wpn';
     }
   }
 

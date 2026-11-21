@@ -19,6 +19,7 @@ import 'components/hero_component.dart';
 import 'components/portal_component.dart';
 import 'components/projectile_component.dart';
 import 'components/room_arena.dart';
+import 'components/vfx_components.dart';
 import 'sprite_bank.dart';
 
 class HudSnapshot {
@@ -27,6 +28,7 @@ class HudSnapshot {
     required this.heroHp,
     required this.heroMaxHp,
     required this.movementMode,
+    required this.alwaysRun,
     required this.movementState,
     required this.cameraZoom,
     required this.activeWeapon,
@@ -65,6 +67,7 @@ class HudSnapshot {
   final double heroHp;
   final double heroMaxHp;
   final HeroMovementMode movementMode;
+  final bool alwaysRun;
   final MovementState movementState;
   final double cameraZoom;
   final WeaponType activeWeapon;
@@ -802,6 +805,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         _pushHud(force: true);
         return KeyEventResult.handled;
       }
+      if (phys == PhysicalKeyboardKey.keyO || log == LogicalKeyboardKey.keyO) {
+        toggleAlwaysRun();
+        return KeyEventResult.handled;
+      }
     }
 
     return KeyEventResult.handled;
@@ -829,6 +836,28 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     audio.unlock();
     combat.requestWeaponSwitch(weapon);
     _pushHud(force: true);
+  }
+
+  /// Toggles Always Run on/off (bound to hotkey O and HUD/config toggle).
+  void toggleAlwaysRun() {
+    final next = !_config.hero.alwaysRun;
+    _config = _config.copyWith(hero: _config.hero.copyWith(alwaysRun: next));
+    if (isReady) {
+      combat.updateConfig(_config);
+      movement.updateConfig(_config);
+      world.add(
+        FloatingTextComponent(
+          worldPos: hero.position + Vector2(0, -82),
+          text: next ? 'ALWAYS RUN: ON' : 'ALWAYS RUN: OFF',
+          color: next ? const Color(0xFF67E8F9) : const Color(0xFFCBD5E1),
+          fontSize: 13.5,
+          duration: 0.75,
+        ),
+      );
+      _pushHud(force: true);
+    } else {
+      hudNotifier.value = _buildHudSnapshot();
+    }
   }
 
   @override
@@ -867,10 +896,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
     // Smart HUD sync: instant on any discrete state change, throttled on continuous timers
     _hudSyncAccum += safeDt;
-    final stateHash = Object.hash(
+    final stateHash = Object.hashAll([
       currentRoom,
       hero.hp.round(),
       _config.hero.movementMode,
+      _config.hero.alwaysRun,
       movement.state,
       (_cameraZoom * 100).round(),
       combat.activeWeapon,
@@ -887,7 +917,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       _monsters.length,
       _battleSpawnCount,
       _bannerMessage,
-    );
+    ]);
     final minInterval = combat.isAttacking ? 0.033 : 0.10;
     if (stateHash != _lastHudStateHash || _hudSyncAccum >= minInterval) {
       _lastHudStateHash = stateHash;
@@ -911,6 +941,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         heroHp: 250,
         heroMaxHp: 250,
         movementMode: _config.hero.movementMode,
+        alwaysRun: _config.hero.alwaysRun,
         movementState: MovementState.idle,
         cameraZoom: _cameraZoom,
         activeWeapon: WeaponType.sword,
@@ -959,6 +990,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       heroHp: hero.hp,
       heroMaxHp: hero.maxHp,
       movementMode: _config.hero.movementMode,
+      alwaysRun: _config.hero.alwaysRun,
       movementState: movement.state,
       cameraZoom: _cameraZoom,
       activeWeapon: combat.activeWeapon,
