@@ -57,6 +57,76 @@ class HeroComponent extends PositionComponent {
   String _cachedComboBadge = '';
   bool _cachedComboSpecial = false;
   TextPainter? _comboBadgePainter;
+  int _warmupSheetIndex = 0;
+
+  // Cached Paints & Paths — zero per-frame allocations during combat & rendering
+  static const ui.Rect _heroDstRect = ui.Rect.fromLTWH(-74.0, -88.8, 148.0, 148.0);
+  static const ui.Rect _auraOvalRect = ui.Rect.fromLTWH(-22.0, -15.0, 44.0, 30.0);
+  static const ui.Rect _warmupSrcRect = ui.Rect.fromLTWH(0, 0, 1, 1);
+  static const ui.Rect _warmupDstRect = ui.Rect.fromLTWH(0, 0, 1, 1);
+
+  static final ui.Paint _warmupPaint = ui.Paint()
+    ..color = const Color(0x03FFFFFF)
+    ..filterQuality = ui.FilterQuality.none;
+  static final ui.Paint _baseSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none;
+  static final ui.Paint _hurtSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none
+    ..colorFilter = const ui.ColorFilter.mode(
+      Color(0xAAEF4444),
+      ui.BlendMode.srcATop,
+    );
+  static final ui.Paint _healSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none
+    ..colorFilter = const ui.ColorFilter.mode(
+      Color(0x664ADE80),
+      ui.BlendMode.srcATop,
+    );
+  static final ui.Paint _comboWindowSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none
+    ..colorFilter = const ui.ColorFilter.mode(
+      Color(0x44FDE047),
+      ui.BlendMode.srcATop,
+    );
+  static final ui.Paint _ringPaint = ui.Paint()..style = ui.PaintingStyle.stroke;
+  static final ui.Paint _badgeBgPaint = ui.Paint()
+    ..color = const Color(0xCC0B0F19);
+  static final ui.Paint _badgeBorderPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 1.0;
+  static final ui.Paint _targetArcPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 2.4
+    ..strokeCap = ui.StrokeCap.round
+    ..color = const Color(0xB8FDE047);
+  static final ui.Paint _targetDotFillPaint = ui.Paint()
+    ..color = const Color(0xE6FDE047);
+  static final ui.Paint _targetDotStrokePaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 1.1
+    ..color = const Color(0xCC090B10);
+  static final ui.Paint _backChevronPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 2.2
+    ..strokeCap = ui.StrokeCap.round
+    ..strokeJoin = ui.StrokeJoin.round
+    ..color = const Color(0xD9FB923C);
+  static final ui.Paint _arrowFillPaint = ui.Paint();
+  static final ui.Paint _arrowStrokePaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 1.4
+    ..color = const Color(0xDD090B10);
+  static final ui.Paint _sectorFillPaint = ui.Paint()
+    ..style = ui.PaintingStyle.fill;
+  static final ui.Paint _sectorStrokePaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke;
+  static final ui.Paint _trailPaint = ui.Paint()
+    ..strokeCap = ui.StrokeCap.round
+    ..strokeWidth = 3.5;
+
+  final ui.Path _backChevronPath = ui.Path();
+  final ui.Path _arrowPath = ui.Path();
+  final ui.Path _sectorPath = ui.Path();
 
   double get hitboxRadius => configGetter().hero.hitboxRadius;
 
@@ -180,8 +250,13 @@ class HeroComponent extends PositionComponent {
   }
 
   void _handleSwingStarted(ActiveSwingSpec swing) {
-    movement.cancelDashAndRun();
-    movement.setFacingAngle(swing.facingAngleRadians);
+    final walkDuring = configGetter().hero.walkDuringAttacks;
+    movement.cancelDashAndRun(
+      preserveDriftWalkMomentum: walkDuring,
+    );
+    if (!walkDuring || swing.attackNumberInCombo == 1) {
+      movement.setFacingAngle(swing.facingAngleRadians);
+    }
     _dashGhostCooldown = 0.0;
     if (swing.comboMove != null) {
       final move = swing.comboMove!;
@@ -342,17 +417,32 @@ class HeroComponent extends PositionComponent {
         position.setFrom(arena.resolveMovement(desired, hitboxRadius));
       }
     } else {
-      // Locked normal WASD walking/dashing; only attack-dash velocity applies during Back + Forward swing!
-      movement.update(dt, movementLocked: true);
-      movement.setFacingAngle(combat.facingAngleRadians);
+      final allowWalkDuringAttack = configGetter().hero.walkDuringAttacks;
+      final Vector2 walkDelta;
+      if (allowWalkDuringAttack) {
+        walkDelta = movement.updateWalkDuringAttack(dt);
+      } else {
+        // Locked normal WASD walking/dashing; only attack-dash velocity applies during Back + Forward swing!
+        movement.update(dt, movementLocked: true);
+        movement.setFacingAngle(combat.facingAngleRadians);
+        walkDelta = Vector2.zero();
+      }
+
       final dashVel = combat.currentDashVelocity;
+      var totalDelta = walkDelta;
       if (dashVel.length2 > 1.0) {
         _dashGhostCooldown -= dt;
         if (_dashGhostCooldown <= 0) {
           _dashGhostCooldown = 0.045;
           _spawnAttackDashGhost();
         }
-        final desired = position + dashVel * dt;
+        totalDelta = walkDelta + dashVel * dt;
+      } else {
+        _dashGhostCooldown = 0.0;
+      }
+
+      if (totalDelta.length2 > 1e-6) {
+        final desired = position + totalDelta;
         position.setFrom(arena.resolveMovement(desired, hitboxRadius));
       }
     }
@@ -416,6 +506,14 @@ class HeroComponent extends PositionComponent {
 
   @override
   void render(ui.Canvas canvas) {
+    // Incremental 1-sheet-per-frame GPU texture warmup so all 1920x1024 Knight
+    // attack sheets are resident in VRAM before the player presses their first attack.
+    if (sprites.isLoaded && _warmupSheetIndex < KnightSheet.values.length) {
+      final sheet = sprites.knightImage(KnightSheet.values[_warmupSheetIndex]);
+      canvas.drawImageRect(sheet, _warmupSrcRect, _warmupDstRect, _warmupPaint);
+      _warmupSheetIndex += 1;
+    }
+
     final weaponColor = _weaponThemeColor(combat.activeWeapon);
 
     // Subtle weapon-colored aura ring at hero's feet (brightens while sprinting/dashing)
@@ -425,15 +523,12 @@ class HeroComponent extends PositionComponent {
     final ringAlpha = movement.isMovementDashing
         ? 0.80
         : (movement.isRunning ? 0.72 : 0.45);
-    canvas.drawOval(
-      ui.Rect.fromCenter(center: ui.Offset.zero, width: 44, height: 30),
-      ui.Paint()
-        ..style = ui.PaintingStyle.stroke
-        ..strokeWidth = movement.isRunning || movement.isMovementDashing
-            ? 2.6
-            : 2.0
-        ..color = ringColor.withValues(alpha: ringAlpha),
-    );
+    _ringPaint
+      ..strokeWidth = movement.isRunning || movement.isMovementDashing
+          ? 2.6
+          : 2.0
+      ..color = ringColor.withValues(alpha: ringAlpha);
+    canvas.drawOval(_auraOvalRect, _ringPaint);
 
     // Ground directional movement/aim arrow (highlights turning arc & target heading)
     _renderMovementDirectionArrow(canvas, ringColor);
@@ -473,30 +568,14 @@ class HeroComponent extends PositionComponent {
 
     final dirRow = combat.facing.spriteRow;
     final src = ui.Rect.fromLTWH(frameCol * 128.0, dirRow * 128.0, 128, 128);
-    // Body feet in the 128x128 Knight spritesheet sit around (64, 76), so offset (-74, -89) on 148x148
-    const drawW = 148.0;
-    const drawH = 148.0;
-    final dst = ui.Rect.fromLTWH(-drawW * 0.5, -drawH * 0.60, drawW, drawH);
-
-    final spritePaint = ui.Paint()..filterQuality = ui.FilterQuality.low;
-    if (_hurtFlashTimer > 0) {
-      spritePaint.colorFilter = const ui.ColorFilter.mode(
-        Color(0xAAEF4444),
-        ui.BlendMode.srcATop,
-      );
-    } else if (_healFlashTimer > 0) {
-      spritePaint.colorFilter = const ui.ColorFilter.mode(
-        Color(0x664ADE80),
-        ui.BlendMode.srcATop,
-      );
-    } else if (combat.isComboEligibleInHitWindow) {
-      // Subtle golden highlight right during an active combo-eligible Hit window!
-      spritePaint.colorFilter = const ui.ColorFilter.mode(
-        Color(0x44FDE047),
-        ui.BlendMode.srcATop,
-      );
-    }
-    canvas.drawImageRect(sheetImg, src, dst, spritePaint);
+    final spritePaint = _hurtFlashTimer > 0
+        ? _hurtSpritePaint
+        : (_healFlashTimer > 0
+              ? _healSpritePaint
+              : (combat.isComboEligibleInHitWindow
+                    ? _comboWindowSpritePaint
+                    : _baseSpritePaint));
+    canvas.drawImageRect(sheetImg, src, _heroDstRect, spritePaint);
 
     // Compact overhead combo badge when chaining combos!
     if (combat.comboCount > 0) {
@@ -519,7 +598,6 @@ class HeroComponent extends PositionComponent {
               fontWeight: FontWeight.w900,
               shadows: const [
                 ui.Shadow(
-                  blurRadius: 4,
                   color: Color(0xFF000000),
                   offset: Offset(0, 1),
                 ),
@@ -532,21 +610,16 @@ class HeroComponent extends PositionComponent {
       final p = _comboBadgePainter!;
       final badgeW = p.width + 12;
       final badgeH = p.height + 4;
-      final topY = -86.0;
+      const topY = -86.0;
       final rrect = RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset(0, topY), width: badgeW, height: badgeH),
+        Rect.fromCenter(center: const Offset(0, topY), width: badgeW, height: badgeH),
         const Radius.circular(5),
       );
-      canvas.drawRRect(rrect, ui.Paint()..color = const Color(0xCC0B0F19));
-      canvas.drawRRect(
-        rrect,
-        ui.Paint()
-          ..style = ui.PaintingStyle.stroke
-          ..strokeWidth = 1.0
-          ..color = isSpecialNow
-              ? const Color(0xFFFDE047)
-              : const Color(0xFF38BDF8),
-      );
+      canvas.drawRRect(rrect, _badgeBgPaint);
+      _badgeBorderPaint.color = isSpecialNow
+          ? const Color(0xFFFDE047)
+          : const Color(0xFF38BDF8);
+      canvas.drawRRect(rrect, _badgeBorderPaint);
       p.paint(canvas, Offset(-p.width * 0.5, topY - p.height * 0.5));
     }
   }
@@ -565,64 +638,36 @@ class HeroComponent extends PositionComponent {
         final diff = normalizeAngleRadians(targetAngle - angle);
         if (diff.abs() > 0.06) {
           canvas.drawArc(
-            ui.Rect.fromCircle(center: ui.Offset.zero, radius: 33.0),
+            const ui.Rect.fromLTRB(-33.0, -33.0, 33.0, 33.0),
             angle,
             diff,
             false,
-            ui.Paint()
-              ..style = ui.PaintingStyle.stroke
-              ..strokeWidth = 2.4
-              ..strokeCap = ui.StrokeCap.round
-              ..color = const Color(0xFFFDE047).withValues(alpha: 0.72),
+            _targetArcPaint,
           );
           final targetPos = ui.Offset(
             math.cos(targetAngle) * 39.0,
             math.sin(targetAngle) * 39.0,
           );
-          canvas.drawCircle(
-            targetPos,
-            4.0,
-            ui.Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.90),
-          );
-          canvas.drawCircle(
-            targetPos,
-            4.0,
-            ui.Paint()
-              ..style = ui.PaintingStyle.stroke
-              ..strokeWidth = 1.1
-              ..color = const Color(0xCC090B10),
-          );
+          canvas.drawCircle(targetPos, 4.0, _targetDotFillPaint);
+          canvas.drawCircle(targetPos, 4.0, _targetDotStrokePaint);
         }
       }
 
       // Subtle rear chevron when backpedaling / backstepping in Tank mode
       if (movement.isBackpedaling) {
         final backAngle = angle + math.pi;
-        final backTip = ui.Offset(
-          math.cos(backAngle) * 34.0,
-          math.sin(backAngle) * 34.0,
-        );
-        final backLeft = ui.Offset(
-          math.cos(backAngle - 0.30) * 25.0,
-          math.sin(backAngle - 0.30) * 25.0,
-        );
-        final backRight = ui.Offset(
-          math.cos(backAngle + 0.30) * 25.0,
-          math.sin(backAngle + 0.30) * 25.0,
-        );
-        final backPath = ui.Path()
-          ..moveTo(backLeft.dx, backLeft.dy)
-          ..lineTo(backTip.dx, backTip.dy)
-          ..lineTo(backRight.dx, backRight.dy);
-        canvas.drawPath(
-          backPath,
-          ui.Paint()
-            ..style = ui.PaintingStyle.stroke
-            ..strokeWidth = 2.2
-            ..strokeCap = ui.StrokeCap.round
-            ..strokeJoin = ui.StrokeJoin.round
-            ..color = const Color(0xFFFB923C).withValues(alpha: 0.85),
-        );
+        _backChevronPath
+          ..reset()
+          ..moveTo(
+            math.cos(backAngle - 0.30) * 25.0,
+            math.sin(backAngle - 0.30) * 25.0,
+          )
+          ..lineTo(math.cos(backAngle) * 34.0, math.sin(backAngle) * 34.0)
+          ..lineTo(
+            math.cos(backAngle + 0.30) * 25.0,
+            math.sin(backAngle + 0.30) * 25.0,
+          );
+        canvas.drawPath(_backChevronPath, _backChevronPaint);
       }
     }
 
@@ -632,42 +677,29 @@ class HeroComponent extends PositionComponent {
     final notchDist = isSteeredMode ? 32.0 : 29.0;
     final wingSpread = isSteeredMode ? 0.33 : 0.28;
 
-    final tip = ui.Offset(math.cos(angle) * tipDist, math.sin(angle) * tipDist);
-    final leftWing = ui.Offset(
-      math.cos(angle - wingSpread) * wingDist,
-      math.sin(angle - wingSpread) * wingDist,
-    );
-    final rightWing = ui.Offset(
-      math.cos(angle + wingSpread) * wingDist,
-      math.sin(angle + wingSpread) * wingDist,
-    );
-    final notch = ui.Offset(
-      math.cos(angle) * notchDist,
-      math.sin(angle) * notchDist,
-    );
-
-    final arrowPath = ui.Path()
-      ..moveTo(tip.dx, tip.dy)
-      ..lineTo(leftWing.dx, leftWing.dy)
-      ..lineTo(notch.dx, notch.dy)
-      ..lineTo(rightWing.dx, rightWing.dy)
+    final cosA = math.cos(angle);
+    final sinA = math.sin(angle);
+    _arrowPath
+      ..reset()
+      ..moveTo(cosA * tipDist, sinA * tipDist)
+      ..lineTo(
+        math.cos(angle - wingSpread) * wingDist,
+        math.sin(angle - wingSpread) * wingDist,
+      )
+      ..lineTo(cosA * notchDist, sinA * notchDist)
+      ..lineTo(
+        math.cos(angle + wingSpread) * wingDist,
+        math.sin(angle + wingSpread) * wingDist,
+      )
       ..close();
 
     final arrowAlpha = isSteeredMode ? 0.92 : 0.65;
     final fillColor = movement.isTankTurning
         ? const Color(0xFFFDE047)
         : accentColor;
-    canvas.drawPath(
-      arrowPath,
-      ui.Paint()..color = fillColor.withValues(alpha: arrowAlpha),
-    );
-    canvas.drawPath(
-      arrowPath,
-      ui.Paint()
-        ..style = ui.PaintingStyle.stroke
-        ..strokeWidth = 1.4
-        ..color = const Color(0xDD090B10),
-    );
+    _arrowFillPaint.color = fillColor.withValues(alpha: arrowAlpha);
+    canvas.drawPath(_arrowPath, _arrowFillPaint);
+    canvas.drawPath(_arrowPath, _arrowStrokePaint);
   }
 
   void _renderAttackZoneAndWeaponArc(ui.Canvas canvas, ActiveSwingSpec swing) {
@@ -688,26 +720,20 @@ class HeroComponent extends PositionComponent {
 
     if (swing.is360Spin || swing.angleDegrees >= 359.0) {
       // Full circle area (e.g. 3rd combo Sword whirlwind)
-      canvas.drawCircle(
-        ui.Offset.zero,
-        r,
-        ui.Paint()..color = themeColor.withValues(alpha: phaseAlpha * 0.45),
-      );
-      canvas.drawCircle(
-        ui.Offset.zero,
-        r,
-        ui.Paint()
-          ..style = ui.PaintingStyle.stroke
-          ..strokeWidth = 2.2
-          ..color = themeColor.withValues(alpha: phaseAlpha * 1.2),
-      );
+      _sectorFillPaint.color = themeColor.withValues(alpha: phaseAlpha * 0.45);
+      canvas.drawCircle(ui.Offset.zero, r, _sectorFillPaint);
+      _sectorStrokePaint
+        ..strokeWidth = 2.2
+        ..color = themeColor.withValues(alpha: (phaseAlpha * 1.2).clamp(0.0, 1.0));
+      canvas.drawCircle(ui.Offset.zero, r, _sectorStrokePaint);
     } else {
       // Sector arc
       final halfAngleRad = (swing.angleDegrees * 0.5) * (math.pi / 180.0);
       final startAngle = facingAngle - halfAngleRad;
       final sweepAngle = halfAngleRad * 2.0;
 
-      final path = ui.Path()
+      _sectorPath
+        ..reset()
         ..moveTo(0, 0)
         ..arcTo(
           ui.Rect.fromCircle(center: ui.Offset.zero, radius: r),
@@ -717,17 +743,12 @@ class HeroComponent extends PositionComponent {
         )
         ..close();
 
-      canvas.drawPath(
-        path,
-        ui.Paint()..color = themeColor.withValues(alpha: phaseAlpha * 0.40),
-      );
-      canvas.drawPath(
-        path,
-        ui.Paint()
-          ..style = ui.PaintingStyle.stroke
-          ..strokeWidth = 1.8
-          ..color = themeColor.withValues(alpha: phaseAlpha * 1.1),
-      );
+      _sectorFillPaint.color = themeColor.withValues(alpha: phaseAlpha * 0.40);
+      canvas.drawPath(_sectorPath, _sectorFillPaint);
+      _sectorStrokePaint
+        ..strokeWidth = 1.8
+        ..color = themeColor.withValues(alpha: (phaseAlpha * 1.1).clamp(0.0, 1.0));
+      canvas.drawPath(_sectorPath, _sectorStrokePaint);
     }
 
     // Dynamic blade slash trail during forwardSwing + Hit
@@ -744,16 +765,11 @@ class HeroComponent extends PositionComponent {
         math.sin(currentAngle) * r,
       );
 
-      final trailPaint = ui.Paint()
-        ..strokeCap = ui.StrokeCap.round
-        ..strokeWidth = 3.5
-        ..color =
-            (swing.isEnhancedAttack
-                    ? const Color(0xFFFDE047)
-                    : const Color(0xFFFFFFFF))
-                .withValues(alpha: 0.85);
-
-      canvas.drawLine(ui.Offset.zero, tip, trailPaint);
+      _trailPaint.color = (swing.isEnhancedAttack
+              ? const Color(0xFFFDE047)
+              : const Color(0xFFFFFFFF))
+          .withValues(alpha: 0.85);
+      canvas.drawLine(ui.Offset.zero, tip, _trailPaint);
     }
   }
 }

@@ -81,9 +81,13 @@ class GameHudOverlay extends StatelessWidget {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _buildPhaseTimelinePanel(snap),
+                            RepaintBoundary(
+                              child: _buildPhaseTimelinePanel(snap),
+                            ),
                             const SizedBox(height: 8),
-                            _buildWeaponAndControlsBar(snap),
+                            RepaintBoundary(
+                              child: _buildWeaponAndControlsBar(snap),
+                            ),
                           ],
                         ),
                       ),
@@ -96,7 +100,9 @@ class GameHudOverlay extends StatelessWidget {
                     left: 0,
                     top: 64,
                     bottom: 180,
-                    child: _buildTrainingHitLogPanel(snap),
+                    child: RepaintBoundary(
+                      child: _buildTrainingHitLogPanel(snap),
+                    ),
                   ),
                 // Right-side Weapon Combos Panel (Training Room only, hidden when config drawer is open)
                 if (snap.room == RoomType.training && !isConfigOpen)
@@ -104,7 +110,9 @@ class GameHudOverlay extends StatelessWidget {
                     right: 0,
                     top: 60,
                     bottom: 148,
-                    child: _buildTrainingWeaponCombosPanel(snap),
+                    child: RepaintBoundary(
+                      child: _buildTrainingWeaponCombosPanel(snap),
+                    ),
                   ),
               ],
             ),
@@ -124,13 +132,7 @@ class GameHudOverlay extends StatelessWidget {
         color: const Color(0xEB0D111A),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0xFF334155), width: 1.2),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x66000000),
-            blurRadius: 10,
-            offset: Offset(0, 4),
-          ),
-        ],
+
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -320,13 +322,7 @@ class GameHudOverlay extends StatelessWidget {
         color: const Color(0xEB0D111A),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0xFF334155), width: 1.2),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x66000000),
-            blurRadius: 10,
-            offset: Offset(0, 4),
-          ),
-        ],
+
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -490,7 +486,7 @@ class GameHudOverlay extends StatelessWidget {
           if (chainExample.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(
-              'Chain combos nonstop! e.g. $chainExample',
+              'Dial a combo early, then time on HIT to chain ($chainExample)',
               style: const TextStyle(
                 color: Color(0xFF94A3B8),
                 fontSize: 9.5,
@@ -1280,69 +1276,58 @@ class GameHudOverlay extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            // Proportional 4-Phase Bar with Live Playhead
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final barW = constraints.maxWidth;
-                return SizedBox(
-                  height: 22,
-                  child: Stack(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(5),
-                        child: Row(
-                          children: [
-                            _phaseBlock(
-                              'Back ${(snap.backDuration * 1000).round()}ms',
-                              (bFrac * 1000).round().clamp(1, 1000),
-                              const Color(0xFF334155),
-                              snap.phase == AttackPhase.backSwing,
-                            ),
-                            _phaseBlock(
-                              'Fwd ${(snap.forwardDuration * 1000).round()}ms',
-                              (fFrac * 1000).round().clamp(1, 1000),
-                              const Color(0xFF0284C7),
-                              snap.phase == AttackPhase.forwardSwing,
-                            ),
-                            _phaseBlock(
-                              'HIT ${(snap.hitDuration * 1000).round()}ms',
-                              (hFrac * 1000).round().clamp(1, 1000),
-                              inComboHitWindow
-                                  ? const Color(0xFFEAB308)
-                                  : const Color(0xFF16A34A),
-                              snap.phase == AttackPhase.hit,
-                            ),
-                            _phaseBlock(
-                              'Ret ${(snap.returnDuration * 1000).round()}ms',
-                              (rFrac * 1000).round().clamp(1, 1000),
-                              const Color(0xFF475569),
-                              snap.phase == AttackPhase.returnPhase,
-                            ),
-                          ],
+            // Proportional 4-Phase Bar with isolated RepaintBoundary Playhead
+            SizedBox(
+              height: 22,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(5),
+                    child: Row(
+                      children: [
+                        _phaseBlock(
+                          'Back ${(snap.backDuration * 1000).round()}ms',
+                          (bFrac * 1000).round().clamp(1, 1000),
+                          const Color(0xFF334155),
+                          snap.phase == AttackPhase.backSwing,
                         ),
-                      ),
-                      if (snap.phase != AttackPhase.idle)
-                        Positioned(
-                          left: (snap.totalSwingProgress * (barW - 3)).clamp(
-                            0.0,
-                            barW - 3,
-                          ),
-                          top: 0,
-                          bottom: 0,
-                          child: Container(
-                            width: 3,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              boxShadow: const [
-                                BoxShadow(color: Colors.white, blurRadius: 6),
-                              ],
-                            ),
-                          ),
+                        _phaseBlock(
+                          'Fwd ${(snap.forwardDuration * 1000).round()}ms',
+                          (fFrac * 1000).round().clamp(1, 1000),
+                          const Color(0xFF0284C7),
+                          snap.phase == AttackPhase.forwardSwing,
                         ),
-                    ],
+                        _phaseBlock(
+                          'HIT ${(snap.hitDuration * 1000).round()}ms',
+                          (hFrac * 1000).round().clamp(1, 1000),
+                          inComboHitWindow
+                              ? const Color(0xFFEAB308)
+                              : const Color(0xFF16A34A),
+                          snap.phase == AttackPhase.hit,
+                        ),
+                        _phaseBlock(
+                          'Ret ${(snap.returnDuration * 1000).round()}ms',
+                          (rFrac * 1000).round().clamp(1, 1000),
+                          const Color(0xFF475569),
+                          snap.phase == AttackPhase.returnPhase,
+                        ),
+                      ],
+                    ),
                   ),
-                );
-              },
+                  if (snap.phase != AttackPhase.idle)
+                    RepaintBoundary(
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: game.swingProgressNotifier,
+                        builder: (context, progress, _) {
+                          return CustomPaint(
+                            painter: _TimelinePlayheadPainter(progress),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
             ),
           ],
         ),
@@ -1546,4 +1531,24 @@ class GameHudOverlay extends StatelessWidget {
       ),
     );
   }
+}
+
+class _TimelinePlayheadPainter extends CustomPainter {
+  const _TimelinePlayheadPainter(this.progress);
+
+  final double progress;
+
+  static final Paint _corePaint = Paint()..color = Colors.white;
+  static final Paint _haloPaint = Paint()..color = const Color(0x66FFFFFF);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final x = (progress * (size.width - 3.0)).clamp(0.0, size.width - 3.0);
+    canvas.drawRect(Rect.fromLTWH(x - 1.5, 0, 6.0, size.height), _haloPaint);
+    canvas.drawRect(Rect.fromLTWH(x, 0, 3.0, size.height), _corePaint);
+  }
+
+  @override
+  bool shouldRepaint(_TimelinePlayheadPainter oldDelegate) =>
+      oldDelegate.progress != progress;
 }

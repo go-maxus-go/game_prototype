@@ -268,6 +268,8 @@ class HeroCombatController {
 
   // Weapon-specific combo sequence buffer & multi-hit repeat burst state
   final List<AttackKind> _comboSequenceBuffer = [];
+  bool _earlyComboUsedInChain = false;
+  bool _dropComboAfterBuffer = false;
   WeaponComboMove? lastTriggeredComboMove;
   double lastTriggeredComboTimer = 0.0;
 
@@ -292,6 +294,16 @@ class HeroCombatController {
   List<AttackKind> get bufferedAttackKinds =>
       List<AttackKind>.unmodifiable(_bufferedAttacks.map((a) => a.kind));
 
+  int get bufferedAttackCount => _bufferedAttacks.length;
+
+  int get displayComboSequenceLength {
+    final sameWeapon = pendingWeapon == null || pendingWeapon == activeWeapon;
+    if (!sameWeapon) return _comboSequenceBuffer.length;
+    return _comboSequenceBuffer.length +
+        ((_queuedNextAttack != null && _queuedNextAttack!.isCombo) ? 1 : 0) +
+        _bufferedAttacks.length;
+  }
+
   /// Live combo sequence including any already-queued and early-buffered combo
   /// inputs for instant HUD feedback in the practice room.
   List<AttackKind> get displayComboSequence {
@@ -311,25 +323,18 @@ class HeroCombatController {
     return List<AttackKind>.unmodifiable(out);
   }
 
-  /// Longest suffix of [buffer] that matches a prefix of [pattern].
+  /// Returns `buffer.length` if [buffer] is an exact prefix of [pattern], else 0.
   static int matchedPrefixLength(
     List<AttackKind> buffer,
     List<AttackKind> pattern,
   ) {
-    if (buffer.isEmpty || pattern.isEmpty) return 0;
-    final maxLen = math.min(buffer.length, pattern.length);
-    for (var len = maxLen; len >= 1; len--) {
-      var match = true;
-      final start = buffer.length - len;
-      for (var i = 0; i < len; i++) {
-        if (buffer[start + i] != pattern[i]) {
-          match = false;
-          break;
-        }
-      }
-      if (match) return len;
+    if (buffer.isEmpty || pattern.isEmpty || buffer.length > pattern.length) {
+      return 0;
     }
-    return 0;
+    for (var i = 0; i < buffer.length; i++) {
+      if (buffer[i] != pattern[i]) return 0;
+    }
+    return buffer.length;
   }
 
   /// True only when the hero is in the Hit phase, has dealt damage, is not
@@ -380,7 +385,10 @@ class HeroCombatController {
   /// Current dash velocity vector (non-zero only during Back Swing + Forward Swing of a dash attack).
   Vector2 get currentDashVelocity {
     final swing = activeSwing;
-    if (swing == null || !swing.isDashing || swing.dashDistance <= 0) {
+    if (!_config.hero.allowDashAttacks ||
+        swing == null ||
+        !swing.isDashing ||
+        swing.dashDistance <= 0) {
       return Vector2.zero();
     }
     if (phase != AttackPhase.backSwing && phase != AttackPhase.forwardSwing) {
@@ -421,6 +429,8 @@ class HeroCombatController {
     currentAttackDealtDamage = false;
     comboWindowLockedOut = false;
     _comboSequenceBuffer.clear();
+    _earlyComboUsedInChain = false;
+    _dropComboAfterBuffer = false;
     lastTriggeredComboMove = null;
     lastTriggeredComboTimer = 0.0;
     _clearAutoRepeat();
@@ -467,6 +477,59 @@ class HeroCombatController {
     }
   }
 
+  bool _isPrefixOfAnyWeaponCombo(WeaponType weapon, List<AttackKind> seq) {
+    if (seq.isEmpty) return false;
+    final combos = _config.weaponFor(weapon).combos;
+    for (final move in combos) {
+      final pat = move.sequence;
+      if (pat.length < seq.length) continue;
+      var matches = true;
+      for (var i = 0; i < seq.length; i++) {
+        if (pat[i] != seq[i]) {
+          matches = false;
+          break;
+        }
+      }
+      if (matches) return true;
+    }
+    return false;
+  }
+
+  /// Collects the planned predefined combo sequence across the current swing plus
+  /// any queued/buffered combo hits.
+  List<AttackKind> _plannedPredefinedSequence() {
+    final planned = <AttackKind>[..._comboSequenceBuffer];
+    if (_queuedNextAttack != null && _queuedNextAttack!.isCombo) {
+      planned.add(_queuedNextAttack!.kind);
+    }
+    for (final b in _bufferedAttacks) {
+      planned.add(b.kind);
+    }
+    return planned;
+  }
+
+  /// Returns true ONLY when [kind] extends the FIRST in-progress predefined weapon
+  /// combo in this chain. Once a predefined combo has been completed (either already
+  /// buffered to completion or already triggered in this chain), further attacks can
+  /// only continue by pressing inside the Hit animation window.
+  bool _canBufferPredefinedKey(AttackKind kind) {
+    if (!_config.combo.allowEarlyComboBuffer) return false;
+    if (_earlyComboUsedInChain) return false;
+    if (activeSwing?.comboMove != null) return false;
+    if (pendingWeapon != null && pendingWeapon != activeWeapon) return false;
+    if (comboWindowLockedOut) return false;
+
+    final planned = _plannedPredefinedSequence();
+    // If the currently dialed sequence already completes a predefined combo,
+    // disallow early-buffering a second combo after it!
+    if (_matchWeaponCombo(activeWeapon, planned) != null) {
+      return false;
+    }
+
+    final candidate = <AttackKind>[...planned, kind];
+    return _isPrefixOfAnyWeaponCombo(activeWeapon, candidate);
+  }
+
   void _enqueueBufferedAttack(
     AttackKind kind, {
     required Direction8? heldWasd,
@@ -486,8 +549,155 @@ class HeroCombatController {
     );
   }
 
+  void _handleInvalidEarlyPress(
+    AttackKind kind, {
+    required Direction8? heldWasd,
+    required double? aimAngleRadians,
+    required bool? dashAttack,
+    required bool hadComboSequence,
+  }) {
+    final planned = _plannedPredefinedSequence();
+    final hasPredefinedComboInProgress =
+        _config.combo.allowEarlyComboBuffer &&
+        (_bufferedAttacks.isNotEmpty ||
+            activeSwing?.comboMove != null ||
+            (planned.length > 1 &&
+                _isPrefixOfAnyWeaponCombo(activeWeapon, planned)));
+
+    if (hasPredefinedComboInProgress) {
+      // Execute the valid combo attacks already entered (e.g. JJK on JJL
+      // executes JJ as a combo), ignore the invalid early key, and stop
+      // once those valid combo hits finish.
+      _earlyComboUsedInChain = true;
+      if (_bufferedAttacks.isEmpty && !(_queuedNextAttack?.isCombo ?? false)) {
+        if (_remainingAutoRepeats > 0) {
+          _dropComboAfterBuffer = true;
+        } else {
+          comboWindowLockedOut = true;
+          _dropComboAfterBuffer = false;
+        }
+      } else {
+        _dropComboAfterBuffer = true;
+      }
+      _emitHitLog(
+        category: HitLogCategory.tooEarly,
+        message:
+            'Combo dropped! Ignoring ${kind.keyChar} — finishing valid combo hits then stopping',
+        overrideKind: kind,
+      );
+      _emitFeedback(CombatFeedback.tooEarlyComboDropped);
+      return;
+    }
+
+    if (_config.combo.cancelHitOnEarlyPress) {
+      // Drop the current/buffered combo and restart from scratch with `kind` at 1.0x speed.
+      // If a predefined weapon combo starts with `kind`, `_comboSequenceBuffer` begins at `[kind]`;
+      // otherwise `kind` simply lands as a normal attack and can only combo via the Hit window.
+      comboCount = 0;
+      speedMultiplier = 1.0;
+      _queuedNextAttack = null;
+      _bufferedAttacks.clear();
+      _comboSequenceBuffer.clear();
+      _clearAutoRepeat();
+      _emitHitLog(
+        category: HitLogCategory.tooEarly,
+        message: hadComboSequence
+            ? 'Not in combo! Combo dropped — restarting from ${kind.keyChar}'
+            : 'Too early! Attack cancelled & restarted from frame 0',
+        overrideKind: kind,
+      );
+      _emitFeedback(CombatFeedback.tooEarlyComboDropped);
+      _startSwing(
+        kind: kind,
+        dashDir: heldWasd,
+        aimAngleRadians: aimAngleRadians,
+        dashAttack: dashAttack,
+        isComboContinuation: false,
+      );
+    } else {
+      // Ignore invalid/early input, proceed with current hit, but drop combo & buffer.
+      _dropComboImmediately();
+      _bufferedAttacks.clear();
+      if (_queuedNextAttack != null) {
+        _queuedNextAttack = QueuedAttack(
+          kind: _queuedNextAttack!.kind,
+          dashDirection: _queuedNextAttack!.dashDirection,
+          isCombo: false,
+          aimAngleRadians: _queuedNextAttack!.aimAngleRadians,
+          dashAttack: _queuedNextAttack!.dashAttack,
+        );
+      }
+      comboWindowLockedOut = true;
+      _emitHitLog(
+        category: HitLogCategory.tooEarly,
+        message:
+            'Too early! Input ignored — proceeding with hit, combo dropped',
+        overrideKind: kind,
+      );
+      _emitFeedback(CombatFeedback.tooEarlyComboDropped);
+    }
+  }
+
+  /// Launches `_queuedNextAttack`, applying any pending weapon switch and live
+  /// steering direction for early-buffered inputs.
+  void _launchQueuedAttack() {
+    var weaponChanged = false;
+    if (pendingWeapon != null) {
+      weaponChanged = pendingWeapon != activeWeapon;
+      activeWeapon = pendingWeapon!;
+      pendingWeapon = null;
+      if (weaponChanged) {
+        _comboSequenceBuffer.clear();
+        _bufferedAttacks.clear();
+        _dropComboAfterBuffer = false;
+      }
+    }
+
+    final queued = _queuedNextAttack;
+    _queuedNextAttack = null;
+    if (queued == null) {
+      comboCount = 0;
+      speedMultiplier = 1.0;
+      _comboSequenceBuffer.clear();
+      _earlyComboUsedInChain = false;
+      _dropComboAfterBuffer = false;
+      _bufferedAttacks.clear();
+      _clearAutoRepeat();
+      activeSwing = null;
+      comboWindowLockedOut = false;
+      phase = AttackPhase.idle;
+      phaseElapsed = 0.0;
+      phaseDuration = 0.0;
+      return;
+    }
+
+    if (!queued.isCombo) {
+      comboCount = 0;
+      speedMultiplier = 1.0;
+    }
+    Direction8? startDashDir = queued.dashDirection;
+    double? startAimAngle = queued.aimAngleRadians;
+    bool? startDashAttack = queued.dashAttack;
+    if (queued.fromEarlyBuffer && resolveLiveHeading != null) {
+      final live = resolveLiveHeading!();
+      startDashDir = live.isDashing ? live.direction : null;
+      if (!queued.isCombo) {
+        startAimAngle = live.aimAngleRadians;
+      }
+      startDashAttack = live.isDashing;
+    }
+    _startSwing(
+      kind: queued.kind,
+      dashDir: startDashDir,
+      aimAngleRadians: queued.isCombo ? null : startAimAngle,
+      dashAttack: startDashAttack,
+      isComboContinuation: queued.isCombo && !weaponChanged,
+    );
+  }
+
   /// Commits [next] as a successful combo continuation from the active Hit phase,
-  /// incrementing combo speed and transitioning straight into Return -> next swing.
+  /// incrementing combo speed and either playing the Return phase (default) or
+  /// skipping Return directly into the next swing when `skipReturnOnCombo` is enabled.
   void _commitComboNextAttack(QueuedAttack next) {
     comboCount += 1;
     speedMultiplier = _computeSpeedMultiplier(comboCount);
@@ -503,10 +713,6 @@ class HeroCombatController {
     final currentWeaponCfg = _config.weaponFor(activeWeapon);
     final currentAtkCfg = currentWeaponCfg.attackFor(currentAttackKind);
     currentReturnDuration = currentAtkCfg.returnPhase / speedMultiplier;
-
-    phase = AttackPhase.returnPhase;
-    phaseElapsed = 0.0;
-    phaseDuration = currentReturnDuration;
 
     // Preview whether the queued attack completes a named weapon combo!
     final nextWeapon = pendingWeapon ?? activeWeapon;
@@ -544,21 +750,14 @@ class HeroCombatController {
           ? CombatFeedback.comboMoveTriggered
           : CombatFeedback.comboTriggered,
     );
-  }
 
-  /// If early combo inputs are buffered and the current swing has connected in its
-  /// Hit window (and finished any auto-repeat flurry hits), commits the next buffered
-  /// hit immediately as if it had been pressed inside the Hit window.
-  bool _tryConsumeBufferedComboInHit() {
-    if (!_config.combo.allowEarlyComboBuffer) return false;
-    if (phase != AttackPhase.hit) return false;
-    if (_remainingAutoRepeats > 0) return false;
-    if (_queuedNextAttack != null || comboWindowLockedOut) return false;
-    if (!currentAttackDealtDamage || _bufferedAttacks.isEmpty) return false;
-
-    final next = _bufferedAttacks.removeAt(0);
-    _commitComboNextAttack(next);
-    return true;
+    if (_config.combo.skipReturnOnCombo) {
+      _launchQueuedAttack();
+    } else {
+      phase = AttackPhase.returnPhase;
+      phaseElapsed = 0.0;
+      phaseDuration = currentReturnDuration;
+    }
   }
 
   /// Attack key press (`J` for light, `K` for medium, `L` for strong),
@@ -569,12 +768,10 @@ class HeroCombatController {
     double? aimAngleRadians,
     bool? dashAttack,
   }) {
-    final allowBuffer = _config.combo.allowEarlyComboBuffer;
-
     // While executing rapid automatic flurry repeats (spins 1..N-1 of a multi-hit combo),
-    // buffer follow-up combo inputs when early buffering is enabled; otherwise ignore.
+    // allow buffering valid chained predefined weapon combos (e.g. dialing next combo after LKJJJ).
     if (_remainingAutoRepeats > 0) {
-      if (allowBuffer) {
+      if (_canBufferPredefinedKey(kind)) {
         _enqueueBufferedAttack(
           kind,
           heldWasd: heldWasd,
@@ -600,7 +797,7 @@ class HeroCombatController {
     }
 
     if (phase == AttackPhase.backSwing || phase == AttackPhase.forwardSwing) {
-      if (allowBuffer) {
+      if (_canBufferPredefinedKey(kind)) {
         _enqueueBufferedAttack(
           kind,
           heldWasd: heldWasd,
@@ -610,51 +807,36 @@ class HeroCombatController {
         return;
       }
 
-      if (_config.combo.cancelHitOnEarlyPress) {
-        // Cancel hit if the player presses hit before the hit animation:
-        // The current attack is cancelled, combo resets back to normal speed,
-        // and attack immediately restarts from frame 0 (start frame).
-        comboCount = 0;
-        speedMultiplier = 1.0;
-        _bufferedAttacks.clear();
-        _comboSequenceBuffer.clear();
-        _clearAutoRepeat();
-        _emitHitLog(
-          category: HitLogCategory.tooEarly,
-          message: 'Too early! Attack cancelled & restarted from frame 0',
-        );
-        _emitFeedback(CombatFeedback.tooEarlyComboDropped);
-        _startSwing(
-          kind: kind,
-          dashDir: heldWasd,
-          aimAngleRadians: aimAngleRadians,
-          dashAttack: dashAttack,
-          isComboContinuation: false,
-        );
-      } else {
-        // Ignore missed input, proceed with current attack/hit, but break combo.
-        _dropComboImmediately();
-        comboWindowLockedOut = true;
-        _emitHitLog(
-          category: HitLogCategory.tooEarly,
-          message:
-              'Too early! Input ignored — proceeding with hit, combo dropped',
-        );
-        _emitFeedback(CombatFeedback.tooEarlyComboDropped);
-      }
+      _handleInvalidEarlyPress(
+        kind,
+        heldWasd: heldWasd,
+        aimAngleRadians: aimAngleRadians,
+        dashAttack: dashAttack,
+        hadComboSequence:
+            _bufferedAttacks.isNotEmpty || _comboSequenceBuffer.length > 1,
+      );
       return;
     }
 
     if (phase == AttackPhase.hit) {
-      // If an attack is already queued for this hit window, buffer follow-up attacks
-      // when early buffering is enabled; otherwise ignore extra mashes.
-      if (_queuedNextAttack != null) {
-        if (allowBuffer) {
+      // If an attack is already queued or buffered for this Hit window, only accept
+      // additional keys if they continue a valid predefined weapon combo.
+      if (_queuedNextAttack != null || _bufferedAttacks.isNotEmpty) {
+        if (_canBufferPredefinedKey(kind)) {
           _enqueueBufferedAttack(
             kind,
             heldWasd: heldWasd,
             aimAngleRadians: aimAngleRadians,
             dashAttack: dashAttack,
+          );
+        } else if (_config.combo.allowEarlyComboBuffer &&
+            _bufferedAttacks.isNotEmpty) {
+          _handleInvalidEarlyPress(
+            kind,
+            heldWasd: heldWasd,
+            aimAngleRadians: aimAngleRadians,
+            dashAttack: dashAttack,
+            hadComboSequence: true,
           );
         }
         return;
@@ -666,6 +848,7 @@ class HeroCombatController {
         comboCount = 0;
         speedMultiplier = 1.0;
         _comboSequenceBuffer.clear();
+        _bufferedAttacks.clear();
         _queuedNextAttack = QueuedAttack(
           kind: kind,
           dashDirection: heldWasd,
@@ -684,8 +867,8 @@ class HeroCombatController {
       }
 
       if (currentAttackDealtDamage) {
-        // Combo succeeds! Immediately increase attack speed and play Return -> Back -> Forward -> Hit
-        // with the increased speed.
+        // Hit-window combo succeeds! Works for BOTH predefined weapon combos and
+        // any timed series of attacks pressed during the Hit window.
         _commitComboNextAttack(
           QueuedAttack(
             kind: kind,
@@ -695,19 +878,10 @@ class HeroCombatController {
             dashAttack: dashAttack,
           ),
         );
-      } else if (allowBuffer) {
-        // Still inside Hit window and no target struck yet: buffer it so if an enemy
-        // gets hit before Hit ends it combos immediately, otherwise it resets cleanly on miss.
-        _enqueueBufferedAttack(
-          kind,
-          heldWasd: heldWasd,
-          aimAngleRadians: aimAngleRadians,
-          dashAttack: dashAttack,
-        );
       } else {
-        // Missed all enemies (no damage dealt): next attack does NOT become part of the combo
-        // and animation time resets back to normal.
+        // Missed all enemies (no damage dealt): drop combo completely and reset speed to 1.0x.
         _dropComboImmediately();
+        _bufferedAttacks.clear();
         _queuedNextAttack = QueuedAttack(
           kind: kind,
           dashDirection: heldWasd,
@@ -727,7 +901,7 @@ class HeroCombatController {
 
     if (phase == AttackPhase.returnPhase) {
       if (_queuedNextAttack != null) {
-        if (allowBuffer) {
+        if (_canBufferPredefinedKey(kind)) {
           _enqueueBufferedAttack(
             kind,
             heldWasd: heldWasd,
@@ -736,48 +910,14 @@ class HeroCombatController {
           );
           return;
         }
-        // Player is transitioning into a queued combo attack and pressed again
-        // before the next Hit window.
-        if (_config.combo.cancelHitOnEarlyPress) {
-          // Cancels attack immediately back to frame 0!
-          comboCount = 0;
-          speedMultiplier = 1.0;
-          _queuedNextAttack = null;
-          _bufferedAttacks.clear();
-          _comboSequenceBuffer.clear();
-          _clearAutoRepeat();
-          _emitHitLog(
-            category: HitLogCategory.tooEarly,
-            message: 'Too early! Attack cancelled & restarted from frame 0',
-            overrideKind: kind,
-          );
-          _emitFeedback(CombatFeedback.tooEarlyComboDropped);
-          _startSwing(
-            kind: kind,
-            dashDir: heldWasd,
-            aimAngleRadians: aimAngleRadians,
-            dashAttack: dashAttack,
-            isComboContinuation: false,
-          );
-        } else {
-          // Ignore missed input, let queued attack proceed into its swing, but break combo chain.
-          _dropComboImmediately();
-          _queuedNextAttack = QueuedAttack(
-            kind: _queuedNextAttack!.kind,
-            dashDirection: _queuedNextAttack!.dashDirection,
-            isCombo: false,
-            aimAngleRadians: _queuedNextAttack!.aimAngleRadians,
-            dashAttack: _queuedNextAttack!.dashAttack,
-          );
-          comboWindowLockedOut = true;
-          _emitHitLog(
-            category: HitLogCategory.tooEarly,
-            message:
-                'Too early! Input ignored — proceeding with hit, combo dropped',
-            overrideKind: kind,
-          );
-          _emitFeedback(CombatFeedback.tooEarlyComboDropped);
-        }
+        _handleInvalidEarlyPress(
+          kind,
+          heldWasd: heldWasd,
+          aimAngleRadians: aimAngleRadians,
+          dashAttack: dashAttack,
+          hadComboSequence:
+              _bufferedAttacks.isNotEmpty || _comboSequenceBuffer.length > 1,
+        );
         return;
       }
 
@@ -808,6 +948,8 @@ class HeroCombatController {
     comboCount = 0;
     speedMultiplier = 1.0;
     _comboSequenceBuffer.clear();
+    _earlyComboUsedInChain = false;
+    _dropComboAfterBuffer = false;
     _clearAutoRepeat();
 
     final currentAtkCfg = _config
@@ -875,7 +1017,6 @@ class HeroCombatController {
               _autoRepeatChainDealtDamage = true;
             }
           }
-          _tryConsumeBufferedComboInHit();
         }
       } else {
         phaseElapsed = phaseDuration;
@@ -924,7 +1065,6 @@ class HeroCombatController {
           }
           // If the player buffered follow-up combo hits earlier, consume the next
           // buffered hit right as this swing connects in its Hit window!
-          _tryConsumeBufferedComboInHit();
         }
       case AttackPhase.hit:
         // If we are inside an automatic multi-hit combo flurry (e.g. LKJJJ 3x spin),
@@ -939,7 +1079,7 @@ class HeroCombatController {
           return;
         }
 
-        // If an early-buffered attack is waiting at the end of Hit:
+        // If early-buffered predefined combo attacks are waiting at the end of Hit:
         if (_config.combo.allowEarlyComboBuffer &&
             _queuedNextAttack == null &&
             _bufferedAttacks.isNotEmpty) {
@@ -949,23 +1089,14 @@ class HeroCombatController {
             _commitComboNextAttack(next);
             return;
           }
-          // Current swing missed all enemies: reset combo, log miss, and run next
-          // buffered attack as a fresh non-combo Attack #1 after Return.
-          final next = _bufferedAttacks.removeAt(0);
+          // Current swing missed all enemies: drop the entire combo & clear remaining
+          // buffered hits so the next attack starts fresh with no speed boost!
           _clearAutoRepeat();
+          _bufferedAttacks.clear();
           _dropComboImmediately();
-          _queuedNextAttack = QueuedAttack(
-            kind: next.kind,
-            dashDirection: next.dashDirection,
-            isCombo: false,
-            aimAngleRadians: next.aimAngleRadians,
-            dashAttack: next.dashAttack,
-            fromEarlyBuffer: next.fromEarlyBuffer,
-          );
           _emitHitLog(
             category: HitLogCategory.miss,
-            message: 'Miss! No enemy hit — combo reset to 1.0x',
-            overrideKind: next.kind,
+            message: 'Miss! No enemy hit — combo dropped',
           );
           _emitFeedback(CombatFeedback.missedTargetReset);
           phase = AttackPhase.returnPhase;
@@ -1003,51 +1134,8 @@ class HeroCombatController {
         phaseElapsed = 0.0;
         phaseDuration = currentReturnDuration;
       case AttackPhase.returnPhase:
-        // Swing + Return complete! Apply any queued weapon switch instantly now.
-        var weaponChanged = false;
-        if (pendingWeapon != null) {
-          weaponChanged = pendingWeapon != activeWeapon;
-          activeWeapon = pendingWeapon!;
-          pendingWeapon = null;
-          if (weaponChanged) {
-            _comboSequenceBuffer.clear();
-          }
-        }
-
-        final queued = _queuedNextAttack;
-        _queuedNextAttack = null;
-        if (queued != null) {
-          if (!queued.isCombo) {
-            comboCount = 0;
-            speedMultiplier = 1.0;
-          }
-          Direction8? startDashDir = queued.dashDirection;
-          double? startAimAngle = queued.aimAngleRadians;
-          bool? startDashAttack = queued.dashAttack;
-          if (queued.fromEarlyBuffer && resolveLiveHeading != null) {
-            final live = resolveLiveHeading!();
-            startDashDir = live.isDashing ? live.direction : null;
-            startAimAngle = live.aimAngleRadians;
-            startDashAttack = live.isDashing;
-          }
-          _startSwing(
-            kind: queued.kind,
-            dashDir: startDashDir,
-            aimAngleRadians: startAimAngle,
-            dashAttack: startDashAttack,
-            isComboContinuation: queued.isCombo && !weaponChanged,
-          );
-        } else {
-          comboCount = 0;
-          speedMultiplier = 1.0;
-          _comboSequenceBuffer.clear();
-          _clearAutoRepeat();
-          activeSwing = null;
-          comboWindowLockedOut = false;
-          phase = AttackPhase.idle;
-          phaseElapsed = 0.0;
-          phaseDuration = 0.0;
-        }
+        // Swing + Return complete! Apply any queued weapon switch & launch next swing.
+        _launchQueuedAttack();
     }
   }
 
@@ -1092,18 +1180,34 @@ class HeroCombatController {
     comboWindowLockedOut = false;
 
     if (!isComboContinuation) {
-      _comboSequenceBuffer.clear();
-    }
-    _comboSequenceBuffer.add(kind);
-    if (_comboSequenceBuffer.length > 12) {
-      _comboSequenceBuffer.removeAt(0);
+      _earlyComboUsedInChain = false;
+      _dropComboAfterBuffer = false;
+      _comboSequenceBuffer
+        ..clear()
+        ..add(kind);
+    } else {
+      final candidate = <AttackKind>[..._comboSequenceBuffer, kind];
+      if (_isPrefixOfAnyWeaponCombo(activeWeapon, candidate)) {
+        _comboSequenceBuffer.add(kind);
+      } else {
+        // Timed Hit-window combo diverged from predefined sequence: start tracking
+        // predefined prefixes fresh from `kind` while keeping combo speed boost!
+        _comboSequenceBuffer
+          ..clear()
+          ..add(kind);
+      }
     }
 
-    final isDashing = dashAttack ?? (dashDir != null);
-    if (aimAngleRadians != null) {
-      setFacingAngle(aimAngleRadians);
-    } else if (dashDir != null) {
-      facing = dashDir;
+    final isDashing =
+        _config.hero.allowDashAttacks && (dashAttack ?? (dashDir != null));
+    // Keep the initial attack direction locked throughout an entire combo:
+    // moving during a combo never redirects subsequent hits.
+    if (!isComboContinuation && comboCount == 0) {
+      if (aimAngleRadians != null) {
+        setFacingAngle(aimAngleRadians);
+      } else if (dashDir != null) {
+        facing = dashDir;
+      }
     }
 
     final weaponCfg = _config.weaponFor(activeWeapon);
@@ -1141,9 +1245,10 @@ class HeroCombatController {
     var repeatTotal = 1;
 
     if (matchedCombo != null) {
-      // Consume sequence so the player can immediately chain into another combo
-      // (e.g., JJL -> LKJJJ = JJLLKJJJ in one unbroken accelerating chain)!
+      // Consume sequence so the player can chain into another combo via Hit-window
+      // timing, and lock out early-buffering for the rest of this chain!
       _comboSequenceBuffer.clear();
+      _earlyComboUsedInChain = true;
       lastTriggeredComboMove = matchedCombo;
       lastTriggeredComboTimer = 1.4;
 
@@ -1221,6 +1326,13 @@ class HeroCombatController {
       dashDistance: effectiveDashDist,
     );
 
+    if (_dropComboAfterBuffer &&
+        _bufferedAttacks.isEmpty &&
+        _remainingAutoRepeats == 0) {
+      comboWindowLockedOut = true;
+      _dropComboAfterBuffer = false;
+    }
+
     activeSwing = spec;
     phase = AttackPhase.backSwing;
     phaseElapsed = 0.0;
@@ -1245,6 +1357,10 @@ class HeroCombatController {
 
     final burstMult = speedMultiplier * move.repeatSpeedMultiplier;
     final isFinalRepeat = _remainingAutoRepeats == 0;
+    if (isFinalRepeat && _dropComboAfterBuffer && _bufferedAttacks.isEmpty) {
+      comboWindowLockedOut = true;
+      _dropComboAfterBuffer = false;
+    }
 
     currentBackDuration = atkCfg.backSwing / burstMult;
     currentForwardDuration = atkCfg.forwardSwing / burstMult;
@@ -1266,7 +1382,8 @@ class HeroCombatController {
         ? 360.0
         : (move.angleDegreesOverride ?? weaponCfg.angleDegrees);
 
-    final isDashing = _activeAutoRepeatIsDashing;
+    final isDashing =
+        _config.hero.allowDashAttacks && _activeAutoRepeatIsDashing;
 
     final spec = ActiveSwingSpec(
       swingId: _swingCounter,

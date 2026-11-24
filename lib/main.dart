@@ -124,7 +124,8 @@ class _GameScreenState extends State<GameScreen> {
           Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: (_) => _restoreGameFocus(),
-            child: GameWidget(
+            child: RepaintBoundary(
+              child: GameWidget(
               game: _game,
               focusNode: _gameFocusNode,
               autofocus: true,
@@ -144,9 +145,11 @@ class _GameScreenState extends State<GameScreen> {
                   ],
                 ),
               ),
+              ),
             ),
           ),
-          GameHudOverlay(
+          RepaintBoundary(
+            child: GameHudOverlay(
             game: _game,
             isConfigOpen: _isConfigOpen,
             onRestoreGameFocus: _restoreGameFocus,
@@ -158,6 +161,7 @@ class _GameScreenState extends State<GameScreen> {
                 _restoreGameFocus();
               }
             },
+            ),
           ),
           if (_isConfigOpen)
             TrainingConfigPanel(

@@ -37,6 +37,33 @@ class DummyMonster extends CombatTarget {
   String _cachedLabelText = '';
   TextPainter? _cachedLabelPainter;
 
+  static final ui.Paint _ringPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 2.0
+    ..color = const Color(0x88F59E0B);
+  static final ui.Paint _baseSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none;
+  static final ui.Paint _hitFlashPaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none
+    ..colorFilter = const ui.ColorFilter.mode(
+      Color(0xBBFFFFFF),
+      ui.BlendMode.srcATop,
+    );
+  static final ui.Paint _stunPaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none
+    ..colorFilter = const ui.ColorFilter.mode(
+      Color(0x55FACC15),
+      ui.BlendMode.srcATop,
+    );
+  static final ui.Paint _starPaint = ui.Paint()
+    ..color = const Color(0xFFFDE047);
+  static final ui.Paint _hpBgPaint = ui.Paint()
+    ..color = const Color(0xCC0F172A);
+  static final ui.Paint _hpFillPaint = ui.Paint()
+    ..color = const Color(0xFFEF4444);
+  static final ui.Paint _regenPaint = ui.Paint()
+    ..color = const Color(0xFF38BDF8);
+
   // Rolling 4-second DPS meter for training feedback
   final List<(double timestamp, double dmg)> _recentHits = [];
   double totalClock = 0.0;
@@ -173,17 +200,13 @@ class DummyMonster extends CombatTarget {
   @override
   void render(ui.Canvas canvas) {
     // Ground shadow + target ring
-    final ringPaint = ui.Paint()
-      ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = 2.0
-      ..color = const Color(0x88F59E0B);
     canvas.drawOval(
       ui.Rect.fromCenter(
         center: ui.Offset.zero,
         width: bodyRadius * 2.1,
         height: bodyRadius * 1.55,
       ),
-      ringPaint,
+      _ringPaint,
     );
 
     // Treant sprite (4 frames of 80x84)
@@ -198,29 +221,19 @@ class DummyMonster extends CombatTarget {
       drawH,
     );
 
-    final paint = ui.Paint()..filterQuality = ui.FilterQuality.none;
-    if (_hitFlashTimer > 0) {
-      paint.colorFilter = const ui.ColorFilter.mode(
-        Color(0xBBFFFFFF),
-        ui.BlendMode.srcATop,
-      );
-    } else if (_stunTimer > 0) {
-      paint.colorFilter = const ui.ColorFilter.mode(
-        Color(0x55FACC15),
-        ui.BlendMode.srcATop,
-      );
-    }
+    final paint = _hitFlashTimer > 0
+        ? _hitFlashPaint
+        : (_stunTimer > 0 ? _stunPaint : _baseSpritePaint);
     canvas.drawImageRect(sprites.treantSheet, src, dst, paint);
 
     // Stunned orbiting stars
     if (_stunTimer > 0) {
-      final starPaint = ui.Paint()..color = const Color(0xFFFDE047);
       for (var i = 0; i < 3; i++) {
         final a = totalClock * 6.5 + i * (2 * math.pi / 3);
         canvas.drawCircle(
           ui.Offset(math.cos(a) * 22.0, -96.0 + math.sin(a) * 7.0),
           4.0,
-          starPaint,
+          _starPaint,
         );
       }
     }
@@ -229,10 +242,10 @@ class DummyMonster extends CombatTarget {
     const barW = 86.0;
     const barH = 8.0;
     const barTop = -114.0;
-    final bgRect = ui.Rect.fromLTWH(-barW * 0.5, barTop, barW, barH);
+    const bgRect = ui.Rect.fromLTWH(-barW * 0.5, barTop, barW, barH);
     canvas.drawRRect(
       ui.RRect.fromRectAndRadius(bgRect, const ui.Radius.circular(3)),
-      ui.Paint()..color = const Color(0xCC0F172A),
+      _hpBgPaint,
     );
     final hpRatio = (_hp / _maxHp).clamp(0.0, 1.0);
     final fillRect = ui.Rect.fromLTWH(
@@ -243,7 +256,7 @@ class DummyMonster extends CombatTarget {
     );
     canvas.drawRRect(
       ui.RRect.fromRectAndRadius(fillRect, const ui.Radius.circular(2)),
-      ui.Paint()..color = const Color(0xFFEF4444),
+      _hpFillPaint,
     );
 
     // Regen timer bar right below HP bar when damaged
@@ -255,7 +268,7 @@ class DummyMonster extends CombatTarget {
         barW * regenRatio,
         3.0,
       );
-      canvas.drawRect(regenRect, ui.Paint()..color = const Color(0xFF38BDF8));
+      canvas.drawRect(regenRect, _regenPaint);
     }
 
     final labelText = 'DUMMY  ${_hp.toStringAsFixed(0)} / ${_maxHp.toStringAsFixed(0)}';
@@ -272,7 +285,6 @@ class DummyMonster extends CombatTarget {
               Shadow(
                 color: Color(0xEE000000),
                 offset: Offset(1, 1),
-                blurRadius: 2,
               ),
             ],
           ),

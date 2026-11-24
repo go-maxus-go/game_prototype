@@ -181,12 +181,13 @@ class HeroMovementController {
   /// Resolves the attack aim angle and dash flag appropriate for the current control mode.
   ({bool isDashing, double aimAngleRadians, Direction8 direction})
   resolveAttackHeading() {
+    final allowDash = _config.hero.allowDashAttacks;
     switch (mode) {
       case HeroMovementMode.instant8Way:
         final dir = heldDirection;
         if (dir != null) {
           return (
-            isDashing: true,
+            isDashing: allowDash,
             aimAngleRadians: dir.angleRadians,
             direction: dir,
           );
@@ -198,7 +199,7 @@ class HeroMovementController {
         );
       case HeroMovementMode.smoothTurn:
         return (
-          isDashing: heldDirection != null,
+          isDashing: allowDash && heldDirection != null,
           aimAngleRadians: _facingAngleRadians,
           direction: facing,
         );
@@ -206,7 +207,7 @@ class HeroMovementController {
         final forwardHeld =
             (_heldMask & WasdBits.w) != 0 && (_heldMask & WasdBits.s) == 0;
         return (
-          isDashing: forwardHeld,
+          isDashing: allowDash && forwardHeld,
           aimAngleRadians: _facingAngleRadians,
           direction: facing,
         );
@@ -217,7 +218,7 @@ class HeroMovementController {
               ? _facingAngleRadians
               : dir.angleRadians;
           return (
-            isDashing: true,
+            isDashing: allowDash,
             aimAngleRadians: angle,
             direction: Direction8.fromAngle(angle),
           );
@@ -335,7 +336,7 @@ class HeroMovementController {
 
   /// Cancels any active movement dash, run, or drift momentum (e.g., when an attack starts),
   /// while preserving `_heldMask` so held keys remain accurate after combat.
-  void cancelDashAndRun() {
+  void cancelDashAndRun({bool preserveDriftWalkMomentum = false}) {
     if (state == MovementState.dashing || state == MovementState.running) {
       state = MovementState.idle;
     }
@@ -344,8 +345,110 @@ class HeroMovementController {
     _dashElapsed = 0.0;
     _dashCanUpgradeDiagonal = false;
     _dashIsBackstep = false;
-    _momentumVelocity.setZero();
+    if (preserveDriftWalkMomentum && mode == HeroMovementMode.momentumDrift) {
+      final maxWalk = _config.hero.walkSpeed;
+      if (_momentumVelocity.length > maxWalk) {
+        _momentumVelocity.normalize();
+        _momentumVelocity.scale(maxWalk);
+      }
+    } else {
+      _momentumVelocity.setZero();
+    }
     _clearTapHistory();
+  }
+
+  /// Advances movement at `walkSpeed` while the hero is performing an attack or combo
+  /// (when `hero.walkDuringAttacks` is enabled). Never triggers dashes or sprint speed.
+  Vector2 updateWalkDuringAttack(double dt) {
+    _now += dt;
+    _pendingDashBit = 0;
+    _pendingDashDeadline = -100.0;
+    _dashElapsed = 0.0;
+    _dashCanUpgradeDiagonal = false;
+    _dashIsBackstep = false;
+
+    final walkSpd = _config.hero.walkSpeed;
+    switch (mode) {
+      case HeroMovementMode.instant8Way:
+        final dir = heldDirection;
+        if (dir == null) {
+          state = MovementState.idle;
+          return Vector2.zero();
+        }
+        state = MovementState.walking;
+        _facingAngleRadians = dir.angleRadians;
+        return dir.unitVector * (walkSpd * dt);
+
+      case HeroMovementMode.smoothTurn:
+        final target = heldDirection;
+        if (target == null) {
+          state = MovementState.idle;
+          return Vector2.zero();
+        }
+        state = MovementState.walking;
+        final startAngle = _facingAngleRadians;
+        final diff = normalizeAngleRadians(target.angleRadians - startAngle);
+        final maxStep = _turnAngularSpeed * dt;
+        final double appliedStep;
+        if (diff.abs() <= maxStep) {
+          appliedStep = diff;
+          _facingAngleRadians = target.angleRadians;
+        } else {
+          appliedStep = (diff >= 0 ? 1.0 : -1.0) * maxStep;
+          _facingAngleRadians = normalizeAngleRadians(startAngle + appliedStep);
+        }
+        final moveAngle = normalizeAngleRadians(startAngle + appliedStep * 0.5);
+        return Vector2(math.cos(moveAngle), math.sin(moveAngle)) * (walkSpd * dt);
+
+      case HeroMovementMode.tankSteer:
+        final aHeld = (_heldMask & WasdBits.a) != 0;
+        final dHeld = (_heldMask & WasdBits.d) != 0;
+        final wHeld = (_heldMask & WasdBits.w) != 0;
+        final sHeld = (_heldMask & WasdBits.s) != 0;
+
+        final startAngle = _facingAngleRadians;
+        final turnSign = (dHeld ? 1 : 0) - (aHeld ? 1 : 0);
+        final appliedStep = turnSign * _turnAngularSpeed * dt;
+        if (turnSign != 0) {
+          _facingAngleRadians = normalizeAngleRadians(startAngle + appliedStep);
+        }
+        final moveAngle = normalizeAngleRadians(startAngle + appliedStep * 0.5);
+        final fwd = Vector2(math.cos(moveAngle), math.sin(moveAngle));
+        if (wHeld && !sHeld) {
+          state = MovementState.walking;
+          return fwd * (walkSpd * dt);
+        }
+        if (sHeld && !wHeld) {
+          state = MovementState.walking;
+          return -fwd * (walkSpd * _tankBackpedalFactor * dt);
+        }
+        state = MovementState.idle;
+        return Vector2.zero();
+
+      case HeroMovementMode.momentumDrift:
+        final dir = heldDirection;
+        final targetVel = dir != null ? dir.unitVector * walkSpd : Vector2.zero();
+        final responsiveness = dir != null
+            ? _config.hero.driftResponsiveness
+            : _config.hero.driftResponsiveness * 1.35;
+        final alpha = 1.0 - math.exp(-responsiveness * dt);
+        _momentumVelocity.add((targetVel - _momentumVelocity) * alpha);
+
+        final speedMag = _momentumVelocity.length;
+        if (dir == null && speedMag < 4.0) {
+          _momentumVelocity.setZero();
+          state = MovementState.idle;
+          return Vector2.zero();
+        }
+        state = MovementState.walking;
+        if (speedMag > 8.0) {
+          _facingAngleRadians = math.atan2(
+            _momentumVelocity.y,
+            _momentumVelocity.x,
+          );
+        }
+        return _momentumVelocity * dt;
+    }
   }
 
   void _clearTapHistory() {

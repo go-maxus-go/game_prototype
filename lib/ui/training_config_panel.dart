@@ -304,6 +304,26 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                 cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: v)),
               ),
             ),
+            _checkboxRow(
+              label: 'Walk during attacks & combos',
+              description: cfg.hero.walkDuringAttacks
+                  ? 'Checked: Hero can move at Walk Speed while attacking and comboing'
+                  : 'Unchecked: Movement is locked during attacks (only attack-dash moves hero)',
+              value: cfg.hero.walkDuringAttacks,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(hero: cfg.hero.copyWith(walkDuringAttacks: v)),
+              ),
+            ),
+            _checkboxRow(
+              label: 'Dash attacks (WASD + J/K/L)',
+              description: cfg.hero.allowDashAttacks
+                  ? 'Checked: Attacking while holding movement (e.g. W + J) dashes forward'
+                  : 'Unchecked: Disables attack-dash lunge (WASD + J/K/L attacks without dashing)',
+              value: cfg.hero.allowDashAttacks,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(hero: cfg.hero.copyWith(allowDashAttacks: v)),
+              ),
+            ),
             _sliderRow(
               label: 'Walk Speed',
               valueText: '${cfg.hero.walkSpeed.toStringAsFixed(0)} px/s',
@@ -370,10 +390,22 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _checkboxRow(
-              label: 'Buffer early combo inputs',
+              label: 'Skip return animation on combo',
+              description: cfg.combo.skipReturnOnCombo
+                  ? 'Checked: Skips Return phase and starts next combo hit right after Hit'
+                  : 'Unchecked: Plays full attack animation (including Return) before next combo hit',
+              value: cfg.combo.skipReturnOnCombo,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  combo: cfg.combo.copyWith(skipReturnOnCombo: v),
+                ),
+              ),
+            ),
+            _checkboxRow(
+              label: 'Buffer predefined weapon combos early',
               description: cfg.combo.allowEarlyComboBuffer
-                  ? 'Checked: Combos entered before or during Hit are buffered and auto-chained in each Hit window'
-                  : 'Unchecked: Strict Hit-window timing — early presses trigger Too Early penalty',
+                  ? 'Checked: Predefined weapon combos can be dialed early; non-combo keys require Hit-window timing'
+                  : 'Unchecked: Strict Hit-window timing required for every attack',
               value: cfg.combo.allowEarlyComboBuffer,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
@@ -381,19 +413,18 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                 ),
               ),
             ),
-            if (!cfg.combo.allowEarlyComboBuffer)
-              _checkboxRow(
-                label: 'Cancel hit on early press',
-                description: cfg.combo.cancelHitOnEarlyPress
-                    ? 'Checked: Cancels current attack and restarts immediately from frame 0'
-                    : 'Unchecked: Ignores missed input, proceeds with hit, but breaks combo',
-                value: cfg.combo.cancelHitOnEarlyPress,
-                onChanged: (v) => _emitSliderConfig(
-                  cfg.copyWith(
-                    combo: cfg.combo.copyWith(cancelHitOnEarlyPress: v),
-                  ),
+            _checkboxRow(
+              label: 'Cancel hit on early press',
+              description: cfg.combo.cancelHitOnEarlyPress
+                  ? 'Checked: Cancels current attack and restarts from frame 0 on non-combo early press'
+                  : 'Unchecked: Ignores non-combo early input, proceeds with hit, and breaks combo',
+              value: cfg.combo.cancelHitOnEarlyPress,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  combo: cfg.combo.copyWith(cancelHitOnEarlyPress: v),
                 ),
               ),
+            ),
           ],
         ),
         const SizedBox(height: 10),

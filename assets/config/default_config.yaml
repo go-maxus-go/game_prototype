@@ -14,6 +14,10 @@ hero:
   movementMode: instant8Way
   # Toggle Always Run live in-game with hotkey O
   alwaysRun: false
+  # Allow moving at walkSpeed while executing attacks and combos
+  walkDuringAttacks: false
+  # Allow dash/lunge attacks when pressing movement + attack (e.g. W + J)
+  allowDashAttacks: true
   turnTimePer45Seconds: 0.20
   driftResponsiveness: 6.5
   hitboxRadius: 20.0
@@ -24,10 +28,13 @@ combo:
   # duration = baseDuration / (1 + speedIncreasePercent / 100)^comboCount
   speedIncreasePercent: 12.0
   specialEveryNthHit: 3
-  # If true, attack inputs entered before/during Hit are buffered and auto-chained in each Hit window.
+  # If true, predefined weapon combos (e.g. JJL, LKJJJ) can be entered early and auto-chained on hit.
   allowEarlyComboBuffer: true
-  # Used when allowEarlyComboBuffer is false (strict Hit-window timing):
-  # If true, early presses cancel and restart from frame 0; if false, they are ignored and drop combo.
+  # If true, skips the Return animation window after Hit when chaining a combo.
+  # Default false: plays the full attack animation (including Return) before starting the next combo hit.
+  skipReturnOnCombo: false
+  # For invalid/early presses outside a predefined combo:
+  # If true, cancels current attack and restarts from frame 0; if false, ignores input and drops combo.
   cancelHitOnEarlyPress: true
 
 weapons:

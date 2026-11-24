@@ -48,7 +48,6 @@ class PortalComponent extends PositionComponent {
             Shadow(
               color: Color(0xEE000000),
               offset: Offset(1, 1),
-              blurRadius: 4,
             ),
           ],
         ),

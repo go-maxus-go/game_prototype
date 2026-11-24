@@ -180,6 +180,12 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     _buildHudSnapshot(),
   );
 
+  /// Lightweight dedicated playhead progress notifier (0..1) so moving the
+  /// timeline playhead during attacks never rebuilds the full HUD tree.
+  final ValueNotifier<double> swingProgressNotifier = ValueNotifier<double>(
+    0.0,
+  );
+
   @override
   Color backgroundColor() => const Color(0xFF090A0F);
 
@@ -896,9 +902,31 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       }
     }
 
-    // Smart HUD sync: instant on any discrete state change, throttled on continuous timers
+    // Fast playhead-only update (zero full HUD rebuilds during attacks!)
+    final nextProgress = combat.isAttacking ? combat.totalSwingProgress : 0.0;
+    if ((nextProgress - swingProgressNotifier.value).abs() > 0.002 ||
+        (nextProgress == 0.0 && swingProgressNotifier.value != 0.0)) {
+      swingProgressNotifier.value = nextProgress;
+    }
+
+    // Event-driven HUD sync: rebuild full HUD only on discrete state changes
+    // or gentle 4 Hz telemetry ticks when timers/DPS are actively ticking.
     _hudSyncAccum += safeDt;
-    final stateHash = Object.hashAll([
+    final stateHash = _computeHudStateHash();
+    final hasContinuousTelemetry =
+        currentRoom == RoomType.battle ||
+        (_dummy != null &&
+            (_dummy!.hp < _dummy!.maxHp || _dummy!.recentDps > 0.01));
+    if (stateHash != _lastHudStateHash ||
+        (hasContinuousTelemetry && _hudSyncAccum >= 0.25)) {
+      _lastHudStateHash = stateHash;
+      _hudSyncAccum = 0.0;
+      hudNotifier.value = _buildHudSnapshot();
+    }
+  }
+
+  int _computeHudStateHash() {
+    return Object.hashAll([
       currentRoom,
       hero.hp.round(),
       _config.hero.movementMode,
@@ -910,29 +938,28 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       combat.phase,
       combat.comboCount,
       combat.isComboEligibleInHitWindow,
-      combat.displayComboSequence.length,
-      combat.bufferedAttackKinds.length,
+      combat.displayComboSequenceLength,
+      combat.bufferedAttackCount,
       combat.lastTriggeredComboMove?.sequenceCode,
       combat.activeSwing?.repeatIndex,
       combat.lastFeedback,
       _trainingHitLogs.length,
+      _trainingHitLogs.isEmpty ? 0 : _trainingHitLogs.first.id,
       _battleKills,
       _monsters.length,
       _battleSpawnCount,
       _bannerMessage,
     ]);
-    final minInterval = combat.isAttacking ? 0.033 : 0.10;
-    if (stateHash != _lastHudStateHash || _hudSyncAccum >= minInterval) {
-      _lastHudStateHash = stateHash;
-      _hudSyncAccum = 0.0;
-      hudNotifier.value = _buildHudSnapshot();
-    }
   }
 
   void _pushHud({required bool force}) {
     if (!isReady) return;
     if (force) {
+      _lastHudStateHash = _computeHudStateHash();
       _hudSyncAccum = 0.0;
+      swingProgressNotifier.value = combat.isAttacking
+          ? combat.totalSwingProgress
+          : 0.0;
       hudNotifier.value = _buildHudSnapshot();
     }
   }

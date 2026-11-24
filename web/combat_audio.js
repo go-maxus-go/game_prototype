@@ -22,9 +22,10 @@
   let activeSwingSource = null;
   let activeSwingGain = null;
 
-  // LRU cache of pitch-preserved stretched swing AudioBuffers keyed by 4ms buckets
+  // LRU cache of pitch-preserved stretched swing AudioBuffers keyed by ~12ms buckets
   const stretchedCache = new Map();
-  const MAX_CACHE_ENTRIES = 48;
+  const MAX_CACHE_ENTRIES = 96;
+  let prewarmHandle = null;
 
   // Cache of periodic Hann windows keyed by window size
   const hannCache = new Map();
@@ -134,6 +135,7 @@
         swingBuffer = trimMp3Padding(audioCtx, decoded);
         stretchedCache.clear();
         decodingSwing = false;
+        scheduleSwingPrewarm(audioCtx);
       },
       function () {
         decodingSwing = false;
@@ -193,7 +195,7 @@
     }
 
     const hopSyn = winSize >> 1;
-    const searchRadius = Math.min(hopSyn >> 1, 256);
+    const searchRadius = Math.min(hopSyn >> 2, 80);
     const hann = getHannWindow(winSize);
 
     // Mono analysis reference for fast cross-correlation
@@ -219,7 +221,8 @@
     }
 
     let prevSrcPos = 0;
-    const corrStride = winSize >= 512 ? 2 : 1;
+    const corrStride = winSize >= 512 ? 4 : 2;
+    const corrCompareLen = Math.min(hopSyn, 192);
 
     for (let g = 0; g < outPositions.length; g++) {
       const outPos = outPositions[g];
@@ -242,7 +245,7 @@
             tailSearch,
             0,
             maxSrcStart,
-            hopSyn,
+            corrCompareLen,
             corrStride
           );
         } else {
@@ -258,7 +261,7 @@
             searchRadius,
             0,
             maxSrcStart,
-            hopSyn,
+            corrCompareLen,
             corrStride
           );
         }
@@ -330,7 +333,7 @@
         dot += a * b;
         energy += b * b;
       }
-      const score = dot / Math.sqrt(energy);
+      const score = dot >= 0.0 ? (dot * dot) / energy : -(dot * dot) / energy;
       if (score > bestScore) {
         bestScore = score;
         bestPos = cand;
@@ -342,7 +345,7 @@
   function getStretchedSwingBuffer(audioCtx, durationSeconds) {
     if (!swingBuffer) return null;
     const clampedDur = Math.max(0.015, Math.min(2.5, durationSeconds));
-    const bucketKey = Math.round(clampedDur * 250); // 4ms quantization buckets
+    const bucketKey = Math.round(clampedDur * 83); // ~12ms quantization buckets
 
     const cached = stretchedCache.get(bucketKey);
     if (cached) {
@@ -364,6 +367,24 @@
     }
     stretchedCache.set(bucketKey, stretched);
     return stretched;
+  }
+
+  function scheduleSwingPrewarm(audioCtx) {
+    if (prewarmHandle !== null) {
+      clearTimeout(prewarmHandle);
+      prewarmHandle = null;
+    }
+    const commonDurations = [0.06, 0.08, 0.10, 0.125, 0.15, 0.18, 0.21, 0.25, 0.30];
+    let idx = 0;
+    function step() {
+      prewarmHandle = null;
+      if (!swingBuffer || idx >= commonDurations.length) return;
+      getStretchedSwingBuffer(audioCtx, commonDurations[idx++]);
+      if (idx < commonDurations.length) {
+        prewarmHandle = setTimeout(step, 16);
+      }
+    }
+    prewarmHandle = setTimeout(step, 32);
   }
 
   function stopActiveSwing() {

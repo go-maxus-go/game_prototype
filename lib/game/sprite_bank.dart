@@ -29,6 +29,8 @@ class SpriteBank {
   final Images _images;
 
   final Map<KnightSheet, ui.Image> _knightImages = {};
+  bool _isLoaded = false;
+  bool get isLoaded => _isLoaded;
   late final ui.Image stoneGround;
   late final ui.Image grass;
   late final ui.Image wall;
@@ -164,6 +166,7 @@ class SpriteBank {
         ui.TileMode.repeated,
         identityMatrix,
       );
+    _isLoaded = true;
   }
 
   /// Bakes a seamless 192x144 staggered stone-slab + isometric diamond grid tile once at startup.

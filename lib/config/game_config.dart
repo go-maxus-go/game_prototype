@@ -522,6 +522,8 @@ class HeroConfig {
     this.chordGraceSeconds = 0.11,
     this.movementMode = HeroMovementMode.instant8Way,
     this.alwaysRun = false,
+    this.walkDuringAttacks = false,
+    this.allowDashAttacks = true,
     this.turnTimePer45Seconds = 0.20,
     this.driftResponsiveness = 6.5,
     required this.hitboxRadius,
@@ -537,6 +539,8 @@ class HeroConfig {
   final double chordGraceSeconds;
   final HeroMovementMode movementMode;
   final bool alwaysRun;
+  final bool walkDuringAttacks;
+  final bool allowDashAttacks;
   final double turnTimePer45Seconds;
   final double driftResponsiveness;
   final double hitboxRadius;
@@ -552,6 +556,8 @@ class HeroConfig {
     double? chordGraceSeconds,
     HeroMovementMode? movementMode,
     bool? alwaysRun,
+    bool? walkDuringAttacks,
+    bool? allowDashAttacks,
     double? turnTimePer45Seconds,
     double? driftResponsiveness,
     double? hitboxRadius,
@@ -574,6 +580,8 @@ class HeroConfig {
       ),
       movementMode: movementMode ?? this.movementMode,
       alwaysRun: alwaysRun ?? this.alwaysRun,
+      walkDuringAttacks: walkDuringAttacks ?? this.walkDuringAttacks,
+      allowDashAttacks: allowDashAttacks ?? this.allowDashAttacks,
       turnTimePer45Seconds: (turnTimePer45Seconds ?? this.turnTimePer45Seconds)
           .clamp(0.05, 0.60),
       driftResponsiveness: (driftResponsiveness ?? this.driftResponsiveness)
@@ -627,6 +635,16 @@ class HeroConfig {
         fallback.movementMode,
       ),
       alwaysRun: _readBool(map, 'alwaysRun', fallback.alwaysRun),
+      walkDuringAttacks: _readBool(
+        map,
+        'walkDuringAttacks',
+        fallback.walkDuringAttacks,
+      ),
+      allowDashAttacks: _readBool(
+        map,
+        'allowDashAttacks',
+        fallback.allowDashAttacks,
+      ),
       turnTimePer45Seconds: _readDouble(
         map,
         'turnTimePer45Seconds',
@@ -662,12 +680,14 @@ class ComboConfig {
     required this.speedIncreasePercent,
     required this.specialEveryNthHit,
     this.allowEarlyComboBuffer = true,
+    this.skipReturnOnCombo = false,
     this.cancelHitOnEarlyPress = true,
   });
 
   final double speedIncreasePercent;
   final int specialEveryNthHit;
   final bool allowEarlyComboBuffer;
+  final bool skipReturnOnCombo;
   final bool cancelHitOnEarlyPress;
 
   double get speedRate => speedIncreasePercent / 100.0;
@@ -676,6 +696,7 @@ class ComboConfig {
     double? speedIncreasePercent,
     int? specialEveryNthHit,
     bool? allowEarlyComboBuffer,
+    bool? skipReturnOnCombo,
     bool? cancelHitOnEarlyPress,
   }) {
     return ComboConfig(
@@ -687,6 +708,7 @@ class ComboConfig {
       ),
       allowEarlyComboBuffer:
           allowEarlyComboBuffer ?? this.allowEarlyComboBuffer,
+      skipReturnOnCombo: skipReturnOnCombo ?? this.skipReturnOnCombo,
       cancelHitOnEarlyPress:
           cancelHitOnEarlyPress ?? this.cancelHitOnEarlyPress,
     );
@@ -716,6 +738,11 @@ class ComboConfig {
         map,
         'allowEarlyComboBuffer',
         fallback.allowEarlyComboBuffer,
+      ),
+      skipReturnOnCombo: _readBool(
+        map,
+        'skipReturnOnCombo',
+        fallback.skipReturnOnCombo,
       ),
       cancelHitOnEarlyPress: _readBool(
         map,
@@ -1470,6 +1497,8 @@ hero:
   chordGraceSeconds: ${_fmt(hero.chordGraceSeconds)}
   movementMode: ${hero.movementMode.yamlKey}
   alwaysRun: ${hero.alwaysRun}
+  walkDuringAttacks: ${hero.walkDuringAttacks}
+  allowDashAttacks: ${hero.allowDashAttacks}
   turnTimePer45Seconds: ${_fmt(hero.turnTimePer45Seconds)}
   driftResponsiveness: ${_fmt(hero.driftResponsiveness)}
   hitboxRadius: ${_fmt(hero.hitboxRadius)}
@@ -1479,6 +1508,7 @@ combo:
   speedIncreasePercent: ${_fmt(combo.speedIncreasePercent)}
   specialEveryNthHit: ${combo.specialEveryNthHit}
   allowEarlyComboBuffer: ${combo.allowEarlyComboBuffer}
+  skipReturnOnCombo: ${combo.skipReturnOnCombo}
   cancelHitOnEarlyPress: ${combo.cancelHitOnEarlyPress}
 
 weapons:
