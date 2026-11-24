@@ -661,11 +661,13 @@ class ComboConfig {
   const ComboConfig({
     required this.speedIncreasePercent,
     required this.specialEveryNthHit,
+    this.allowEarlyComboBuffer = true,
     this.cancelHitOnEarlyPress = true,
   });
 
   final double speedIncreasePercent;
   final int specialEveryNthHit;
+  final bool allowEarlyComboBuffer;
   final bool cancelHitOnEarlyPress;
 
   double get speedRate => speedIncreasePercent / 100.0;
@@ -673,6 +675,7 @@ class ComboConfig {
   ComboConfig copyWith({
     double? speedIncreasePercent,
     int? specialEveryNthHit,
+    bool? allowEarlyComboBuffer,
     bool? cancelHitOnEarlyPress,
   }) {
     return ComboConfig(
@@ -682,6 +685,8 @@ class ComboConfig {
         2,
         20,
       ),
+      allowEarlyComboBuffer:
+          allowEarlyComboBuffer ?? this.allowEarlyComboBuffer,
       cancelHitOnEarlyPress:
           cancelHitOnEarlyPress ?? this.cancelHitOnEarlyPress,
     );
@@ -706,6 +711,11 @@ class ComboConfig {
         fallback.specialEveryNthHit,
         min: 2,
         max: 20,
+      ),
+      allowEarlyComboBuffer: _readBool(
+        map,
+        'allowEarlyComboBuffer',
+        fallback.allowEarlyComboBuffer,
       ),
       cancelHitOnEarlyPress: _readBool(
         map,
@@ -1468,6 +1478,7 @@ hero:
 combo:
   speedIncreasePercent: ${_fmt(combo.speedIncreasePercent)}
   specialEveryNthHit: ${combo.specialEveryNthHit}
+  allowEarlyComboBuffer: ${combo.allowEarlyComboBuffer}
   cancelHitOnEarlyPress: ${combo.cancelHitOnEarlyPress}
 
 weapons:

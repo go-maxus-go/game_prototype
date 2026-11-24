@@ -108,7 +108,9 @@ void main() {
     });
 
     test('Pressing attack before Hit window cancels current attack and restarts from frame 0', () {
-      final cfg = GameConfig.defaults();
+      final cfg = GameConfig.defaults().copyWith(
+        combo: GameConfig.defaults().combo.copyWith(allowEarlyComboBuffer: false),
+      );
       final hitLogs = <HitLogEntry>[];
       final ctrl = HeroCombatController(
         config: cfg,
@@ -157,7 +159,9 @@ void main() {
     });
 
     test('Pressing attack during Return while combo is queued also cancels attack to frame 0', () {
-      final cfg = GameConfig.defaults();
+      final cfg = GameConfig.defaults().copyWith(
+        combo: GameConfig.defaults().combo.copyWith(allowEarlyComboBuffer: false),
+      );
       final hitLogs = <HitLogEntry>[];
       final ctrl = HeroCombatController(
         config: cfg,
@@ -186,7 +190,10 @@ void main() {
       'When cancelHitOnEarlyPress is false, early attack ignores input, proceeds to hit, but breaks combo',
       () {
         final cfg = GameConfig.defaults().copyWith(
-          combo: GameConfig.defaults().combo.copyWith(cancelHitOnEarlyPress: false),
+          combo: GameConfig.defaults().combo.copyWith(
+            allowEarlyComboBuffer: false,
+            cancelHitOnEarlyPress: false,
+          ),
         );
         final hitLogs = <HitLogEntry>[];
         var damagedMonster = false;
@@ -1575,6 +1582,50 @@ void main() {
         move.update(0.02, movementLocked: false);
       }
       expect(move.momentumVelocity.x, greaterThan(300.0));
+
+      // Quick direction reversals (A -> brief coast -> D, and A -> A+D overlap -> D)
+      // must stay in Always Run (running at runSpeed), never dropping to walkSpeed!
+      move.syncHeldMask(WasdBits.a, movementLocked: false);
+      for (var i = 0; i < 20; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.state, MovementState.running);
+      expect(move.momentumVelocity.x, lessThan(-280.0));
+
+      // Case A: brief release gap while still coasting, then press D
+      move.syncHeldMask(0, movementLocked: false);
+      move.update(0.02, movementLocked: false);
+      expect(move.state, MovementState.walking); // coasting
+      move.syncHeldMask(WasdBits.d, movementLocked: false);
+      expect(move.state, MovementState.running);
+      for (var i = 0; i < 30; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.state, MovementState.running);
+      expect(move.momentumVelocity.x, greaterThan(300.0));
+
+      // Case B: overlapping opposite keys (D -> A+D -> A)
+      move.syncHeldMask(WasdBits.d | WasdBits.a, movementLocked: false);
+      move.update(0.02, movementLocked: false);
+      move.syncHeldMask(WasdBits.a, movementLocked: false);
+      expect(move.state, MovementState.running);
+      for (var i = 0; i < 30; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.state, MovementState.running);
+      expect(move.momentumVelocity.x, lessThan(-300.0));
+
+      // Tank Steer: direct S (backpedal) -> W (forward) with Always Run immediately runs!
+      cfg = cfg.copyWith(
+        hero: cfg.hero.copyWith(movementMode: HeroMovementMode.tankSteer),
+      );
+      move.updateConfig(cfg);
+      move.facing = Direction8.east;
+      move.syncHeldMask(WasdBits.s, movementLocked: false);
+      expect(move.state, MovementState.walking);
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      expect(move.state, MovementState.running);
+      expect(move.update(0.10, movementLocked: false).x, closeTo(34.0, 1e-4));
     });
 
     test('Hotkey O toggles Always Run in CombatPrototypeGame and YAML round-trips alwaysRun', () {
@@ -1663,6 +1714,146 @@ void main() {
 
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+    });
+  });
+
+  group('Early Combo Input Buffering (dial combos early or in Hit window)', () {
+    test('Rapidly dialing JJL during Attack #1 executes all 3 hits with combo speedup and 2.0x Execution Slash', () {
+      final cfg = GameConfig.defaults();
+      expect(cfg.combo.allowEarlyComboBuffer, isTrue);
+
+      final startedSwings = <ActiveSwingSpec>[];
+      final hitLogs = <HitLogEntry>[];
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => true,
+        onUpdateHitPhase: (_) => true,
+        onSwingStarted: startedSwings.add,
+        onHitLog: hitLogs.add,
+      );
+
+      // Dial J, J, L rapidly while still in Attack #1 Back Swing!
+      ctrl.requestAttack(AttackKind.light);
+      expect(ctrl.phase, AttackPhase.backSwing);
+      ctrl.update(0.02);
+      ctrl.requestAttack(AttackKind.light);
+      ctrl.update(0.02);
+      ctrl.requestAttack(AttackKind.strong);
+
+      // Attack #1 was NOT cancelled; J and L are buffered and previewed on HUD!
+      expect(ctrl.phase, AttackPhase.backSwing);
+      expect(ctrl.bufferedAttackKinds, [AttackKind.light, AttackKind.strong]);
+      expect(ctrl.displayComboSequence, [
+        AttackKind.light,
+        AttackKind.light,
+        AttackKind.strong,
+      ]);
+
+      // Step simulation with small frames until idle (no more keypresses!)
+      for (var i = 0; i < 200 && ctrl.phase != AttackPhase.idle; i++) {
+        ctrl.update(0.015);
+      }
+
+      expect(ctrl.phase, AttackPhase.idle);
+      expect(ctrl.bufferedAttackKinds, isEmpty);
+      expect(startedSwings.length, 3);
+      expect(startedSwings[0].kind, AttackKind.light);
+      expect(startedSwings[0].attackNumberInCombo, 1);
+      expect(startedSwings[1].kind, AttackKind.light);
+      expect(startedSwings[1].attackNumberInCombo, 2);
+      expect(startedSwings[2].kind, AttackKind.strong);
+      expect(startedSwings[2].attackNumberInCombo, 3);
+      expect(startedSwings[2].comboMove?.sequenceCode, 'JJL');
+      expect(
+        startedSwings[2].damage,
+        closeTo(cfg.sword.strongAttack.damage * 2.0, 1e-6),
+      );
+      expect(
+        hitLogs.any((l) => l.category == HitLogCategory.tooEarly),
+        isFalse,
+      );
+    });
+
+    test('Rapidly dialing JJLLKJJJ chains Execution Slash directly into 3x Whirlwind Flurry', () {
+      final cfg = GameConfig.defaults();
+      final startedSwings = <ActiveSwingSpec>[];
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (_) => true,
+        onUpdateHitPhase: (_) => true,
+        onSwingStarted: startedSwings.add,
+      );
+
+      // Enter all 8 keys rapidly within the opening Back Swing!
+      const seq = [
+        AttackKind.light, // J
+        AttackKind.light, // J
+        AttackKind.strong, // L -> Execution Slash (2.0x)
+        AttackKind.strong, // L
+        AttackKind.medium, // K
+        AttackKind.light, // J
+        AttackKind.light, // J
+        AttackKind.light, // J -> Whirlwind Flurry (3x 360° spin)
+      ];
+      for (final k in seq) {
+        ctrl.requestAttack(k);
+        ctrl.update(0.01);
+      }
+
+      for (var i = 0; i < 400 && ctrl.phase != AttackPhase.idle; i++) {
+        ctrl.update(0.015);
+      }
+
+      expect(ctrl.phase, AttackPhase.idle);
+      // 8 attacks + 2 extra auto-repeat flurry spins = 10 total swings!
+      expect(startedSwings.length, 10);
+      expect(startedSwings[2].comboMove?.sequenceCode, 'JJL');
+      expect(startedSwings[7].comboMove?.sequenceCode, 'LKJJJ');
+      expect(startedSwings[7].repeatIndex, 1);
+      expect(startedSwings[8].repeatIndex, 2);
+      expect(startedSwings[9].repeatIndex, 3);
+      expect(startedSwings[9].is360Spin, isTrue);
+      // Attack #8 must have full 7-hit multiplicative combo acceleration!
+      expect(startedSwings[7].attackNumberInCombo, 8);
+    });
+
+    test('Early-buffered combo resets cleanly if a swing misses, and YAML round-trips allowEarlyComboBuffer', () {
+      final cfg = GameConfig.defaults();
+      final parsedFalse = GameConfig.fromYamlString(
+        cfg.copyWith(
+          combo: cfg.combo.copyWith(allowEarlyComboBuffer: false),
+        ).toYamlString(),
+      );
+      expect(parsedFalse.combo.allowEarlyComboBuffer, isFalse);
+
+      var hitsAllowed = false;
+      final startedSwings = <ActiveSwingSpec>[];
+      final ctrl = HeroCombatController(
+        config: cfg,
+        onEnterHitPhase: (swing) {
+          // Swing #1 misses, Swing #2 and #3 hit!
+          hitsAllowed = swing.swingId >= 2;
+          return hitsAllowed;
+        },
+        onUpdateHitPhase: (_) => hitsAllowed,
+        onSwingStarted: startedSwings.add,
+      );
+
+      ctrl.requestAttack(AttackKind.light);
+      ctrl.requestAttack(AttackKind.light);
+      ctrl.requestAttack(AttackKind.strong);
+
+      for (var i = 0; i < 200 && ctrl.phase != AttackPhase.idle; i++) {
+        ctrl.update(0.015);
+      }
+
+      expect(ctrl.phase, AttackPhase.idle);
+      expect(startedSwings.length, 3);
+      // Swing #1 missed -> Swing #2 resets to Attack #1 (non-combo), then Swing #2 hits -> Swing #3 combos as #2!
+      expect(startedSwings[0].attackNumberInCombo, 1);
+      expect(startedSwings[1].attackNumberInCombo, 1);
+      expect(startedSwings[2].attackNumberInCombo, 2);
+      expect(startedSwings[2].comboMove, isNull);
     });
   });
 }

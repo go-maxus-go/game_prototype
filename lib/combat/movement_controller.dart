@@ -77,8 +77,15 @@ class HeroMovementController {
   GameConfig get config => _config;
   HeroMovementMode get mode => _config.hero.movementMode;
   bool get alwaysRun => _config.hero.alwaysRun;
-  MovementState get _defaultMoveState =>
-      _config.hero.alwaysRun ? MovementState.running : MovementState.walking;
+  /// Ensures active forward movement is in `running` whenever Always Run is enabled,
+  /// even if transitioning directly from coasting/braking (`momentumDrift`) or backpedaling (`tankSteer`).
+  void _ensureActiveMoveState() {
+    if (_config.hero.alwaysRun) {
+      state = MovementState.running;
+    } else if (state == MovementState.idle) {
+      state = MovementState.walking;
+    }
+  }
 
   MovementState state = MovementState.idle;
 
@@ -571,9 +578,7 @@ class HeroMovementController {
           return;
         }
         _facingAngleRadians = dir.angleRadians;
-        if (state == MovementState.idle) {
-          state = _defaultMoveState;
-        }
+        _ensureActiveMoveState();
       case HeroMovementMode.smoothTurn:
         final dir = heldDirection;
         if (dir == null) {
@@ -582,16 +587,12 @@ class HeroMovementController {
         }
         // Notice: do NOT snap _facingAngleRadians here — let update() smoothly
         // rotate the movement arrow toward dir.angleRadians over turnTimePer45Seconds!
-        if (state == MovementState.idle) {
-          state = _defaultMoveState;
-        }
+        _ensureActiveMoveState();
       case HeroMovementMode.tankSteer:
         final wHeld = (_heldMask & WasdBits.w) != 0;
         final sHeld = (_heldMask & WasdBits.s) != 0;
         if (wHeld && !sHeld) {
-          if (state == MovementState.idle) {
-            state = _defaultMoveState;
-          }
+          _ensureActiveMoveState();
         } else if (sHeld && !wHeld) {
           state = MovementState.walking;
         } else {
@@ -600,9 +601,7 @@ class HeroMovementController {
       case HeroMovementMode.momentumDrift:
         final dir = heldDirection;
         if (dir != null) {
-          if (state == MovementState.idle) {
-            state = _defaultMoveState;
-          }
+          _ensureActiveMoveState();
         } else if (state == MovementState.running) {
           // Released keys while sprinting -> coast down smoothly in walking/braking state
           state = _momentumVelocity.length >= 4.0
@@ -742,9 +741,7 @@ class HeroMovementController {
       return Vector2.zero();
     }
     _facingAngleRadians = dir.angleRadians;
-    if (state == MovementState.idle) {
-      state = _defaultMoveState;
-    }
+    _ensureActiveMoveState();
     final speed = state == MovementState.running
         ? _config.hero.runSpeed
         : _config.hero.walkSpeed;
@@ -761,9 +758,7 @@ class HeroMovementController {
       return Vector2.zero();
     }
 
-    if (state == MovementState.idle) {
-      state = _defaultMoveState;
-    }
+    _ensureActiveMoveState();
 
     final startAngle = _facingAngleRadians;
     final diff = normalizeAngleRadians(target.angleRadians - startAngle);
@@ -803,9 +798,7 @@ class HeroMovementController {
     final fwd = Vector2(math.cos(moveAngle), math.sin(moveAngle));
 
     if (wHeld && !sHeld) {
-      if (state == MovementState.idle) {
-        state = _defaultMoveState;
-      }
+      _ensureActiveMoveState();
       final speed = state == MovementState.running
           ? _config.hero.runSpeed
           : _config.hero.walkSpeed;
@@ -826,9 +819,7 @@ class HeroMovementController {
     final dir = heldDirection;
     final Vector2 targetVel;
     if (dir != null) {
-      if (state == MovementState.idle) {
-        state = _defaultMoveState;
-      }
+      _ensureActiveMoveState();
       final speed = state == MovementState.running
           ? _config.hero.runSpeed
           : _config.hero.walkSpeed;

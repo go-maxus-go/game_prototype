@@ -24,8 +24,10 @@ combo:
   # duration = baseDuration / (1 + speedIncreasePercent / 100)^comboCount
   speedIncreasePercent: 12.0
   specialEveryNthHit: 3
-  # If true, pressing attack before Hit cancels the current attack and restarts from frame 0.
-  # If false, early presses are ignored, current attack proceeds to hit, but combo is broken.
+  # If true, attack inputs entered before/during Hit are buffered and auto-chained in each Hit window.
+  allowEarlyComboBuffer: true
+  # Used when allowEarlyComboBuffer is false (strict Hit-window timing):
+  # If true, early presses cancel and restart from frame 0; if false, they are ignored and drop combo.
   cancelHitOnEarlyPress: true
 
 weapons:

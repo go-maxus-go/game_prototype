@@ -176,7 +176,7 @@ class GameHudOverlay extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Press J/K/L during HIT phase to combo & trigger weapon finishers!',
+            'Dial J/K/L early or during HIT to combo & trigger weapon finishers!',
             style: TextStyle(color: Color(0xFF64748B), fontSize: 9.5),
           ),
           const SizedBox(height: 8),
@@ -1181,6 +1181,26 @@ class GameHudOverlay extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (snap.bufferedAttacks.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x3322D3EE),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: const Color(0xFF22D3EE)),
+                        ),
+                        child: Text(
+                          'QUEUED: ${snap.bufferedAttacks.map((k) => k.keyChar).join(' › ')}',
+                          style: const TextStyle(
+                            color: Color(0xFFA5F3FC),
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
                     if (snap.activeRepeatTotal > 1)
                       Container(
                         padding: const EdgeInsets.symmetric(

@@ -46,6 +46,7 @@ class HudSnapshot {
     required this.currentSwingDealtDamage,
     required this.nextComboIsSpecial,
     required this.comboSequence,
+    required this.bufferedAttacks,
     required this.lastTriggeredComboMove,
     required this.activeRepeatIndex,
     required this.activeRepeatTotal,
@@ -85,6 +86,7 @@ class HudSnapshot {
   final bool currentSwingDealtDamage;
   final bool nextComboIsSpecial;
   final List<AttackKind> comboSequence;
+  final List<AttackKind> bufferedAttacks;
   final WeaponComboMove? lastTriggeredComboMove;
   final int activeRepeatIndex;
   final int activeRepeatTotal;
@@ -187,11 +189,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     sprites = SpriteBank(images);
     await Future.wait([sprites.loadAll(), audio.initialize()]);
 
+    movement = HeroMovementController(config: _config);
     combat = HeroCombatController(
       config: _config,
       onHitLog: _handleHitLog,
-    );
-    movement = HeroMovementController(config: _config);
+    )..resolveLiveHeading = movement.resolveAttackHeading;
     hero = HeroComponent(
       startPos: Vector2(400, 420),
       sprites: sprites,
@@ -909,6 +911,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       combat.comboCount,
       combat.isComboEligibleInHitWindow,
       combat.displayComboSequence.length,
+      combat.bufferedAttackKinds.length,
       combat.lastTriggeredComboMove?.sequenceCode,
       combat.activeSwing?.repeatIndex,
       combat.lastFeedback,
@@ -959,6 +962,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         currentSwingDealtDamage: false,
         nextComboIsSpecial: false,
         comboSequence: const [],
+        bufferedAttacks: const [],
         lastTriggeredComboMove: null,
         activeRepeatIndex: 1,
         activeRepeatTotal: 1,
@@ -1011,6 +1015,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
           !combat.isInAutoRepeatBurst,
       nextComboIsSpecial: nextIsSpecial,
       comboSequence: combat.displayComboSequence,
+      bufferedAttacks: combat.bufferedAttackKinds,
       lastTriggeredComboMove: combat.lastTriggeredComboTimer > 0
           ? combat.lastTriggeredComboMove
           : null,

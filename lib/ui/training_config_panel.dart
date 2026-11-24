@@ -370,17 +370,30 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _checkboxRow(
-              label: 'Cancel hit on early press',
-              description: cfg.combo.cancelHitOnEarlyPress
-                  ? 'Checked: Cancels current attack and restarts immediately from frame 0'
-                  : 'Unchecked: Ignores missed input, proceeds with hit, but breaks combo',
-              value: cfg.combo.cancelHitOnEarlyPress,
+              label: 'Buffer early combo inputs',
+              description: cfg.combo.allowEarlyComboBuffer
+                  ? 'Checked: Combos entered before or during Hit are buffered and auto-chained in each Hit window'
+                  : 'Unchecked: Strict Hit-window timing — early presses trigger Too Early penalty',
+              value: cfg.combo.allowEarlyComboBuffer,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
-                  combo: cfg.combo.copyWith(cancelHitOnEarlyPress: v),
+                  combo: cfg.combo.copyWith(allowEarlyComboBuffer: v),
                 ),
               ),
             ),
+            if (!cfg.combo.allowEarlyComboBuffer)
+              _checkboxRow(
+                label: 'Cancel hit on early press',
+                description: cfg.combo.cancelHitOnEarlyPress
+                    ? 'Checked: Cancels current attack and restarts immediately from frame 0'
+                    : 'Unchecked: Ignores missed input, proceeds with hit, but breaks combo',
+                value: cfg.combo.cancelHitOnEarlyPress,
+                onChanged: (v) => _emitSliderConfig(
+                  cfg.copyWith(
+                    combo: cfg.combo.copyWith(cancelHitOnEarlyPress: v),
+                  ),
+                ),
+              ),
           ],
         ),
         const SizedBox(height: 10),
