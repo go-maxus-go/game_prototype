@@ -453,6 +453,7 @@ class HeroComponent extends PositionComponent {
   }
 
   void _spawnMovementDashGhost() {
+    if (!sprites.isLoaded) return;
     final img = sprites.knightImage(KnightSheet.roll);
     final col = (movement.dashProgress * 14.99).floor().clamp(0, 14);
     final row = movement.dashDirection.spriteRow;
@@ -469,6 +470,7 @@ class HeroComponent extends PositionComponent {
   }
 
   void _spawnAttackDashGhost() {
+    if (!sprites.isLoaded) return;
     final swing = combat.activeSwing;
     if (swing == null) return;
     final sheetEnum = sprites.attackSheetFor(

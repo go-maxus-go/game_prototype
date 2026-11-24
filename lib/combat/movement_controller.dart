@@ -307,7 +307,8 @@ class HeroMovementController {
           final canUpgrade = switch (mode) {
             HeroMovementMode.tankSteer =>
               (_heldMask & WasdBits.w) != 0 && (_heldMask & WasdBits.s) == 0,
-            HeroMovementMode.momentumDrift => heldDirection != null,
+            HeroMovementMode.momentumDrift =>
+              heldDirection != null || _momentumVelocity.length >= 4.0,
             HeroMovementMode.instant8Way ||
             HeroMovementMode.smoothTurn => heldDirection != null,
           };
@@ -705,13 +706,13 @@ class HeroMovementController {
         final dir = heldDirection;
         if (dir != null) {
           _ensureActiveMoveState();
-        } else if (state == MovementState.running) {
-          // Released keys while sprinting -> coast down smoothly in walking/braking state
-          state = _momentumVelocity.length >= 4.0
-              ? MovementState.walking
-              : MovementState.idle;
         } else if (_momentumVelocity.length < 4.0) {
           state = MovementState.idle;
+        } else if (state == MovementState.running && !_config.hero.alwaysRun) {
+          // Released keys while sprinting (Always Run OFF) -> drop to walking/braking state
+          state = MovementState.walking;
+        } else if (state == MovementState.walking && _config.hero.alwaysRun) {
+          state = MovementState.running;
         }
     }
   }
@@ -828,7 +829,9 @@ class HeroMovementController {
           }
         } else {
           _momentumVelocity.setFrom(dashUnit * (_config.hero.walkSpeed * 0.45));
-          state = MovementState.walking;
+          state = _config.hero.alwaysRun
+              ? MovementState.running
+              : MovementState.walking;
           if (leftoverDt > 0) {
             return dashDisplacement + _updateMomentumDrift(leftoverDt);
           }
@@ -929,8 +932,10 @@ class HeroMovementController {
       targetVel = dir.unitVector * speed;
     } else {
       targetVel = Vector2.zero();
-      if (state == MovementState.running) {
+      if (state == MovementState.running && !_config.hero.alwaysRun) {
         state = MovementState.walking;
+      } else if (state == MovementState.walking && _config.hero.alwaysRun) {
+        state = MovementState.running;
       }
     }
 
@@ -953,7 +958,9 @@ class HeroMovementController {
         _momentumVelocity.x,
       );
       if (state == MovementState.idle) {
-        state = MovementState.walking;
+        state = _config.hero.alwaysRun
+            ? MovementState.running
+            : MovementState.walking;
       }
     }
 

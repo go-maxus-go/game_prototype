@@ -1593,10 +1593,10 @@ void main() {
       expect(move.state, MovementState.running);
       expect(move.momentumVelocity.x, lessThan(-280.0));
 
-      // Case A: brief release gap while still coasting, then press D
+      // Case A: brief release gap while still coasting stays running (never flickers to WALK) until idle
       move.syncHeldMask(0, movementLocked: false);
       move.update(0.02, movementLocked: false);
-      expect(move.state, MovementState.walking); // coasting
+      expect(move.state, MovementState.running);
       move.syncHeldMask(WasdBits.d, movementLocked: false);
       expect(move.state, MovementState.running);
       for (var i = 0; i < 30; i++) {
@@ -2747,6 +2747,105 @@ void main() {
       // Playhead updated smoothly on nearly every frame, while full HUD only rebuilt on actual phase transitions!
       expect(progressUpdates, greaterThanOrEqualTo(15));
       expect(hudRebuilds, lessThanOrEqualTo(3));
+    });
+
+    test('Momentum Drift with Always Run never drops to WALK during coasting, dash end, attacks, or pre-ready toggle', () {
+      var cfg = GameConfig.defaults();
+      cfg = cfg.copyWith(
+        hero: cfg.hero.copyWith(
+          movementMode: HeroMovementMode.momentumDrift,
+          alwaysRun: false,
+          walkDuringAttacks: true,
+        ),
+      );
+
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: RoomType.training,
+        arenaWidth: 1280,
+        arenaHeight: 820,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      game.combat = HeroCombatController(config: cfg);
+      game.movement = HeroMovementController(config: cfg);
+      game.hero = HeroComponent(
+        startPos: Vector2(400, 400),
+        sprites: sprites,
+        combat: game.combat,
+        movement: game.movement,
+        configGetter: () => game.config,
+        arenaGetter: () => arena,
+        targetsGetter: () => const [],
+        onHeroDied: () {},
+      );
+      game.onGameResize(Vector2(1280, 720));
+
+      // Simulate toggling Always Run BEFORE isReady becomes true (e.g. during onLoad await)
+      game.toggleAlwaysRun();
+      expect(game.config.hero.alwaysRun, isTrue);
+      expect(game.hudNotifier.value.alwaysRun, isTrue);
+      game.isReady = true;
+
+      // On the very next update, movement.config must auto-sync to game.config
+      game.update(0.016);
+      expect(game.movement.alwaysRun, isTrue);
+
+      // Randomized 2,000-frame stress test across single-taps, releases, chords, dashes, and attacks
+      final rng = math.Random(42);
+      const masks = [
+        0,
+        WasdBits.w,
+        WasdBits.a,
+        WasdBits.s,
+        WasdBits.d,
+        WasdBits.w | WasdBits.d,
+        WasdBits.w | WasdBits.a,
+        WasdBits.s | WasdBits.d,
+        WasdBits.s | WasdBits.a,
+        WasdBits.a | WasdBits.d,
+      ];
+      for (var step = 0; step < 2000; step++) {
+        if (rng.nextDouble() < 0.25) {
+          final nextMask = masks[rng.nextInt(masks.length)];
+          game.movement.syncHeldMask(
+            nextMask,
+            movementLocked: !game.combat.canWalkNormally,
+          );
+        }
+        if (rng.nextDouble() < 0.04) {
+          game.combat.requestAttack(AttackKind.light);
+        }
+        final dt = 0.008 + rng.nextDouble() * 0.025;
+        game.update(dt);
+
+        if (game.combat.canWalkNormally) {
+          // With Always Run ON in Drift mode, normal locomotion must NEVER enter WALK!
+          expect(
+            game.movement.state,
+            isNot(MovementState.walking),
+            reason: 'Dropped to WALK on step $step while Always Run was ON',
+          );
+          if (game.movement.heldDirection != null &&
+              !game.movement.isMovementDashing) {
+            expect(game.movement.state, MovementState.running);
+          }
+        }
+      }
+
+      // Turning Always Run OFF must still drop coasting sprints to WALK normally
+      game.toggleAlwaysRun();
+      expect(game.config.hero.alwaysRun, isFalse);
+      game.movement.syncHeldMask(WasdBits.d, movementLocked: false);
+      for (var i = 0; i < 10; i++) {
+        game.update(0.02);
+      }
+      expect(game.movement.state, MovementState.walking);
     });
   });
 }

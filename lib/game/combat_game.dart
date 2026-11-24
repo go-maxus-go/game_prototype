@@ -218,6 +218,8 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     camera.viewfinder.zoom = _cameraZoom;
 
     _loadRoom(RoomType.training, initialEntry: true);
+    combat.updateConfig(_config);
+    movement.updateConfig(_config);
     isReady = true;
     _pushHud(force: true);
   }
@@ -305,6 +307,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     final prevBattleMult = _config.battleRoom.cameraSizeMultiplier;
 
     _config = updated;
+    if (!isReady) {
+      hudNotifier.value = _buildHudSnapshot();
+      return;
+    }
     combat.updateConfig(updated);
     movement.updateConfig(updated);
     hero.syncHeroStatsFromConfig();
@@ -873,6 +879,13 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     final safeDt = math.min(dt, 0.05);
     super.update(safeDt);
     if (!isReady) return;
+
+    if (!identical(movement.config, _config)) {
+      movement.updateConfig(_config);
+    }
+    if (!identical(combat.config, _config)) {
+      combat.updateConfig(_config);
+    }
 
     if (_bannerTimer > 0) {
       _bannerTimer = math.max(0.0, _bannerTimer - safeDt);
