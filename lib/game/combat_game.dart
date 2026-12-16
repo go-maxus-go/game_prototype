@@ -11,9 +11,11 @@ import 'package:flutter/widgets.dart';
 import '../combat/combat_controller.dart';
 import '../combat/movement_controller.dart';
 import '../config/game_config.dart';
+import 'components/ability_components.dart';
 import 'components/damage_target.dart';
 import 'components/dummy_monster.dart';
 import 'components/enemy_monster.dart';
+import 'components/energy_circle.dart';
 import 'components/health_pack.dart';
 import 'components/hero_component.dart';
 import 'components/portal_component.dart';
@@ -27,6 +29,16 @@ class HudSnapshot {
     required this.room,
     required this.heroHp,
     required this.heroMaxHp,
+    required this.heroEnergy,
+    required this.heroMaxEnergy,
+    required this.fireShieldRemaining,
+    required this.fireShieldMax,
+    required this.fireShieldDurationRemaining,
+    required this.controllableChakramPhase,
+    required this.chakramHoverRemaining,
+    required this.activeChakramCount,
+    required this.fireSpiritActive,
+    required this.fireSpiritProgress,
     required this.movementMode,
     required this.alwaysRun,
     required this.movementState,
@@ -67,7 +79,20 @@ class HudSnapshot {
   final RoomType room;
   final double heroHp;
   final double heroMaxHp;
+  final double heroEnergy;
+  final double heroMaxEnergy;
+  final double fireShieldRemaining;
+  final double fireShieldMax;
+  final double fireShieldDurationRemaining;
+  final ChakramPhase? controllableChakramPhase;
+  final double chakramHoverRemaining;
+  final int activeChakramCount;
+  final bool fireSpiritActive;
+  final double fireSpiritProgress;
   final HeroMovementMode movementMode;
+
+  bool get isFireShieldActive =>
+      fireShieldRemaining > 0.0 && fireShieldDurationRemaining > 0.0;
   final bool alwaysRun;
   final MovementState movementState;
   final double cameraZoom;
@@ -136,12 +161,18 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   RoomArena? _arena;
   PortalComponent? _portal;
   DummyMonster? _dummy;
+  EnergyCircleComponent? _energyCircle;
   final List<EnemyMonster> _monsters = [];
   final List<HealthPackComponent> _healthPacks = [];
   final List<Component> _roomProps = [];
+  final List<FireChakramComponent> _chakrams = [];
+  FireSpiritComponent? _fireSpirit;
 
   List<HealthPackComponent> get activeHealthPacks =>
       List.unmodifiable(_healthPacks);
+  List<FireChakramComponent> get activeChakrams => List.unmodifiable(_chakrams);
+  FireSpiritComponent? get activeFireSpirit => _fireSpirit;
+  EnergyCircleComponent? get energyCircle => _energyCircle;
 
   final math.Random _rng = math.Random();
 
@@ -278,8 +309,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   void _syncCameraAndVisibleRect() {
     camera.viewfinder.zoom = _cameraZoom;
     camera.viewfinder.position = hero.position;
-    final viewW = (size.x > 0 ? size.x : 1280.0) / _cameraZoom;
-    final viewH = (size.y > 0 ? size.y : 720.0) / _cameraZoom;
+    final rawW = hasLayout && size.x > 0 ? size.x : 1280.0;
+    final rawH = hasLayout && size.y > 0 ? size.y : 720.0;
+    final viewW = rawW / _cameraZoom;
+    final viewH = rawH / _cameraZoom;
     final halfW = viewW * 0.5;
     final halfH = viewH * 0.5;
     _visibleWorldRect = ui.Rect.fromLTRB(
@@ -304,6 +337,8 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   void applyNewConfig(GameConfig updated) {
     final prevTrainingW = _config.trainingRoom.width;
     final prevTrainingH = _config.trainingRoom.height;
+    final prevCircleRadius = _config.trainingRoom.energyCircleRadius;
+    final prevCircleRegen = _config.trainingRoom.energyCircleRegenPerSecond;
     final prevBattleMult = _config.battleRoom.cameraSizeMultiplier;
 
     _config = updated;
@@ -321,7 +356,12 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         regenDelaySeconds: updated.trainingRoom.dummyRegenDelaySeconds,
       );
       if ((prevTrainingW - updated.trainingRoom.width).abs() > 1.0 ||
-          (prevTrainingH - updated.trainingRoom.height).abs() > 1.0) {
+          (prevTrainingH - updated.trainingRoom.height).abs() > 1.0 ||
+          (prevCircleRadius - updated.trainingRoom.energyCircleRadius).abs() >
+              0.5 ||
+          (prevCircleRegen - updated.trainingRoom.energyCircleRegenPerSecond)
+                  .abs() >
+              0.1) {
         _loadRoom(RoomType.training, preserveHeroFraction: true);
       }
     } else if ((prevBattleMult - updated.battleRoom.cameraSizeMultiplier)
@@ -368,6 +408,8 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     _portal = null;
     _dummy?.removeFromParent();
     _dummy = null;
+    _energyCircle?.removeFromParent();
+    _energyCircle = null;
 
     for (final m in _monsters) {
       m.removeFromParent();
@@ -384,8 +426,16 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     }
     _roomProps.clear();
 
+    for (final c in _chakrams) {
+      c.removeFromParent();
+    }
+    _chakrams.clear();
+
+    _fireSpirit?.removeFromParent();
+    _fireSpirit = null;
+
     for (final child in world.children.toList()) {
-      if (child is EnemyProjectile) {
+      if (child is EnemyProjectile || child is FireBurstVfx) {
         child.removeFromParent();
       }
     }
@@ -495,6 +545,15 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       );
       _portal = portal;
       world.add(portal);
+
+      final circle = EnergyCircleComponent(
+        worldPos: Vector2(w * 0.44, h * 0.68),
+        radius: _config.trainingRoom.energyCircleRadius,
+        regenPerSecond: _config.trainingRoom.energyCircleRegenPerSecond,
+        visibleRectGetter: () => _visibleWorldRect,
+      );
+      _energyCircle = circle;
+      world.add(circle);
 
       if (oldRel != null) {
         hero.position.setFrom(
@@ -653,6 +712,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       onKilled: (m) {
         _monsters.remove(m);
         _battleKills += 1;
+        hero.restoreEnergy(_config.abilities.energyOnKill, showPopup: true);
         maybeDropHealthPackAt(m.position);
       },
       hpMultiplier: hpMult,
@@ -819,7 +879,23 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         _pushHud(force: true);
         return KeyEventResult.handled;
       }
+      if (phys == PhysicalKeyboardKey.keyU || log == LogicalKeyboardKey.keyU) {
+        useFireShield();
+        return KeyEventResult.handled;
+      }
+      if (phys == PhysicalKeyboardKey.keyI || log == LogicalKeyboardKey.keyI) {
+        useFireChakram();
+        return KeyEventResult.handled;
+      }
       if (phys == PhysicalKeyboardKey.keyO || log == LogicalKeyboardKey.keyO) {
+        useFireChain();
+        return KeyEventResult.handled;
+      }
+      if (phys == PhysicalKeyboardKey.keyP || log == LogicalKeyboardKey.keyP) {
+        useFireSpirit();
+        return KeyEventResult.handled;
+      }
+      if (phys == PhysicalKeyboardKey.keyR || log == LogicalKeyboardKey.keyR) {
         toggleAlwaysRun();
         return KeyEventResult.handled;
       }
@@ -852,7 +928,235 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     _pushHud(force: true);
   }
 
-  /// Toggles Always Run on/off (bound to hotkey O and HUD/config toggle).
+  void triggerAbilityFromUi(AbilitySlot slot) {
+    if (!isReady) return;
+    audio.unlock();
+    switch (slot) {
+      case AbilitySlot.fireShield:
+        useFireShield();
+      case AbilitySlot.fireChakram:
+        useFireChakram();
+      case AbilitySlot.fireChain:
+        useFireChain();
+      case AbilitySlot.fireSpirit:
+        useFireSpirit();
+    }
+  }
+
+  double get _currentScreenLength =>
+      _visibleWorldRect.width > 100.0 ? _visibleWorldRect.width : 1280.0;
+
+  double _resolveAbilityAimAngle() {
+    return combat.isAttacking
+        ? combat.facingAngleRadians
+        : movement.facingAngleRadians;
+  }
+
+  FireChakramComponent? get _controllableChakram {
+    for (var i = _chakrams.length - 1; i >= 0; i--) {
+      final c = _chakrams[i];
+      if (c.phase == ChakramPhase.outbound || c.phase == ChakramPhase.hovering) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  /// Ability U: Fire Shield — 20 energy, 30 DPS in sword radius, absorbs 300 dmg for 20s.
+  /// Pressing U again refreshes duration & restores the 300 barrier for 20 energy.
+  bool useFireShield() {
+    if (!isReady) return false;
+    final cost = _config.abilities.fireShield.energyCost;
+    if (!hero.trySpendEnergy(cost)) {
+      _pushHud(force: true);
+      return false;
+    }
+    hero.activateFireShield();
+    _pushHud(force: true);
+    return true;
+  }
+
+  /// Ability I: Fire Chakram — 10 energy on throw (0 energy on stop/return).
+  /// - If a chakram is flying outbound: stops in place for 5s (0 energy).
+  /// - If a chakram is hovering: flies back to player immediately (0 energy).
+  /// - Otherwise (none active, or existing chakram(s) are returning): throws a new chakram!
+  bool useFireChakram() {
+    if (!isReady) return false;
+    final controllable = _controllableChakram;
+    if (controllable != null) {
+      if (controllable.phase == ChakramPhase.outbound) {
+        controllable.stopAndHover();
+      } else if (controllable.phase == ChakramPhase.hovering) {
+        controllable.startReturn();
+      }
+      _pushHud(force: true);
+      return true;
+    }
+
+    final cfg = _config.abilities.fireChakram;
+    if (!hero.trySpendEnergy(cfg.energyCost)) {
+      _pushHud(force: true);
+      return false;
+    }
+
+    final chakram = FireChakramComponent(
+      origin: hero.position.clone(),
+      directionAngle: _resolveAbilityAimAngle(),
+      speed: _config.hero.runSpeed * cfg.speedRunMultiplier,
+      radius: _config.hero.hitboxRadius * cfg.radiusHeroMultiplier,
+      maxDistance: _currentScreenLength * cfg.maxDistanceScreenFraction,
+      damagePerSecond: cfg.damagePerSecond,
+      hoverDurationSeconds: cfg.hoverDurationSeconds,
+      sprites: sprites,
+      heroPosGetter: () => hero.position,
+      heroRadiusGetter: () => hero.hitboxRadius,
+      targetsGetter: () => hero.targetsGetter(),
+      onFinished: (done) {
+        _chakrams.remove(done);
+        _pushHud(force: true);
+      },
+    );
+    _chakrams.add(chakram);
+    world.add(chakram);
+    _pushHud(force: true);
+    return true;
+  }
+
+  /// Ability O: Fire Chain — 25 energy, roots & slows attack speed by 50% + 100 DPS
+  /// for 2s around the player AND around the active Fire Spirit simultaneously!
+  bool useFireChain() {
+    if (!isReady) return false;
+    final cfg = _config.abilities.fireChain;
+    if (!hero.trySpendEnergy(cfg.energyCost)) {
+      _pushHud(force: true);
+      return false;
+    }
+
+    final chainRadius = _config.sword.range * cfg.radiusSwordRangeMultiplier;
+    final centers = <Vector2>[hero.position.clone()];
+    final spirit = _fireSpirit;
+    if (spirit != null && spirit.isActive) {
+      centers.add(spirit.position.clone());
+    }
+
+    for (final center in centers) {
+      world.add(
+        FireBurstVfx(
+          origin: center,
+          radius: chainRadius,
+          sprites: sprites,
+          duration: 0.45,
+          showChainSpokes: true,
+        ),
+      );
+    }
+
+    for (final target in hero.targetsGetter()) {
+      if (!target.isTargetAlive) continue;
+      Vector2? nearestCenter;
+      var bestDistSq = double.infinity;
+      final hitRange = chainRadius + target.bodyRadius;
+      final hitRangeSq = hitRange * hitRange;
+      for (final center in centers) {
+        final dSq = center.distanceToSquared(target.position);
+        if (dSq <= hitRangeSq && dSq < bestDistSq) {
+          bestDistSq = dSq;
+          nearestCenter = center;
+        }
+      }
+      if (nearestCenter != null) {
+        target.applyFireChain(
+          durationSeconds: cfg.durationSeconds,
+          damagePerSecond: cfg.damagePerSecond,
+          attackSpeedMultiplier: cfg.attackSpeedMultiplier,
+          anchorPos: nearestCenter,
+        );
+      }
+    }
+
+    _pushHud(force: true);
+    return true;
+  }
+
+  /// Ability P: Fire Spirit — 15 energy to summon (0 energy to teleport).
+  /// Sends a spirit at run speed for 0.5 screen dealing 50 DPS. Pressing P while
+  /// active teleports the hero safely to the spirit's position and consumes it.
+  bool useFireSpirit() {
+    if (!isReady) return false;
+    final existing = _fireSpirit;
+    if (existing != null && existing.isActive) {
+      final departurePos = hero.position.clone();
+      final targetPos = existing.position.clone();
+      existing.removeFromParent();
+      _fireSpirit = null;
+
+      world.add(
+        FireBurstVfx(
+          origin: departurePos,
+          radius: 58.0,
+          sprites: sprites,
+          duration: 0.34,
+        ),
+      );
+
+      final resolvedDest = _arena != null
+          ? _arena!.resolveMovement(targetPos, hero.hitboxRadius)
+          : targetPos;
+      hero.position.setFrom(resolvedDest);
+      hero.priority = hero.position.y.round();
+      _syncCameraAndVisibleRect();
+
+      world.add(
+        FireBurstVfx(
+          origin: hero.position.clone(),
+          radius: 68.0,
+          sprites: sprites,
+          duration: 0.38,
+          accentColor: const Color(0xFFFDE047),
+        ),
+      );
+      world.add(
+        FloatingTextComponent(
+          worldPos: hero.position + Vector2(0, -84),
+          text: 'TELEPORT!',
+          color: const Color(0xFFFDE047),
+          fontSize: 14.0,
+          duration: 0.65,
+        ),
+      );
+      _pushHud(force: true);
+      return true;
+    }
+
+    final cfg = _config.abilities.fireSpirit;
+    if (!hero.trySpendEnergy(cfg.energyCost)) {
+      _pushHud(force: true);
+      return false;
+    }
+
+    final spirit = FireSpiritComponent(
+      origin: hero.position.clone(),
+      directionAngle: _resolveAbilityAimAngle(),
+      speed: _config.hero.runSpeed * cfg.speedRunMultiplier,
+      radius: _config.hero.hitboxRadius * cfg.radiusHeroMultiplier,
+      maxDistance: _currentScreenLength * cfg.maxDistanceScreenFraction,
+      damagePerSecond: cfg.damagePerSecond,
+      sprites: sprites,
+      targetsGetter: () => hero.targetsGetter(),
+      onExpired: (expired) {
+        if (identical(_fireSpirit, expired)) {
+          _fireSpirit = null;
+          _pushHud(force: true);
+        }
+      },
+    );
+    _fireSpirit = spirit;
+    world.add(spirit);
+    _pushHud(force: true);
+    return true;
+  }
+
+  /// Toggles Always Run on/off (bound to hotkey R and HUD/config toggle).
   void toggleAlwaysRun() {
     final next = !_config.hero.alwaysRun;
     _config = _config.copyWith(hero: _config.hero.copyWith(alwaysRun: next));
@@ -892,7 +1196,20 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       if (_bannerTimer == 0) _bannerMessage = null;
     }
 
-    hero.stepHero(safeDt, heldWasd: _currentHeldWasd);
+    final circle = _energyCircle;
+    final inEnergyCircle =
+        circle != null && circle.containsPosition(hero.position);
+    if (circle != null) {
+      circle.isHeroInside = inEnergyCircle;
+    }
+
+    hero.stepHero(
+      safeDt,
+      heldWasd: _currentHeldWasd,
+      energyRegenOverridePerSecond: inEnergyCircle
+          ? circle.regenPerSecond
+          : null,
+    );
 
     // Keep hero dead-center on camera every single frame (Diablo 2 style)
     _syncCameraAndVisibleRect();
@@ -928,6 +1245,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     final stateHash = _computeHudStateHash();
     final hasContinuousTelemetry =
         currentRoom == RoomType.battle ||
+        hero.energy < hero.maxEnergy ||
+        hero.isFireShieldActive ||
+        _chakrams.isNotEmpty ||
+        _fireSpirit != null ||
         (_dummy != null &&
             (_dummy!.hp < _dummy!.maxHp || _dummy!.recentDps > 0.01));
     if (stateHash != _lastHudStateHash ||
@@ -942,6 +1263,12 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     return Object.hashAll([
       currentRoom,
       hero.hp.round(),
+      hero.energy.floor(),
+      hero.fireShieldRemaining.round(),
+      hero.fireShieldDurationRemaining.ceil(),
+      _controllableChakram?.phase,
+      _chakrams.length,
+      _fireSpirit != null,
       _config.hero.movementMode,
       _config.hero.alwaysRun,
       movement.state,
@@ -983,6 +1310,16 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         room: RoomType.training,
         heroHp: 250,
         heroMaxHp: 250,
+        heroEnergy: _config.abilities.maxEnergy,
+        heroMaxEnergy: _config.abilities.maxEnergy,
+        fireShieldRemaining: 0,
+        fireShieldMax: 0,
+        fireShieldDurationRemaining: 0,
+        controllableChakramPhase: null,
+        chakramHoverRemaining: 0,
+        activeChakramCount: 0,
+        fireSpiritActive: false,
+        fireSpiritProgress: 0,
         movementMode: _config.hero.movementMode,
         alwaysRun: _config.hero.alwaysRun,
         movementState: MovementState.idle,
@@ -1029,10 +1366,23 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         !combat.comboWindowLockedOut &&
         (nextAttackNumber % nth == 0);
 
+    final controllableChakram = _controllableChakram;
+    final spirit = _fireSpirit;
+
     return HudSnapshot(
       room: currentRoom,
       heroHp: hero.hp,
       heroMaxHp: hero.maxHp,
+      heroEnergy: hero.energy,
+      heroMaxEnergy: hero.maxEnergy,
+      fireShieldRemaining: hero.fireShieldRemaining,
+      fireShieldMax: hero.fireShieldMax,
+      fireShieldDurationRemaining: hero.fireShieldDurationRemaining,
+      controllableChakramPhase: controllableChakram?.phase,
+      chakramHoverRemaining: controllableChakram?.hoverRemaining ?? 0.0,
+      activeChakramCount: _chakrams.length,
+      fireSpiritActive: spirit != null && spirit.isActive,
+      fireSpiritProgress: spirit?.progress ?? 0.0,
       movementMode: _config.hero.movementMode,
       alwaysRun: _config.hero.alwaysRun,
       movementState: movement.state,

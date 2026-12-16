@@ -6,8 +6,10 @@ import 'package:combat_prototype/combat/combat_controller.dart';
 import 'package:combat_prototype/combat/movement_controller.dart';
 import 'package:combat_prototype/config/game_config.dart';
 import 'package:combat_prototype/game/combat_game.dart';
+import 'package:combat_prototype/game/components/ability_components.dart';
 import 'package:combat_prototype/game/components/damage_target.dart';
 import 'package:combat_prototype/game/components/enemy_monster.dart';
+import 'package:combat_prototype/game/components/energy_circle.dart';
 import 'package:combat_prototype/game/components/hero_component.dart';
 import 'package:combat_prototype/game/components/projectile_component.dart';
 import 'package:combat_prototype/game/components/room_arena.dart';
@@ -52,6 +54,12 @@ class _MockCombatTarget extends CombatTarget {
   _MockCombatTarget({required super.position, super.bodyRadius = 22.0});
 
   double totalDamage = 0.0;
+  double continuousDamage = 0.0;
+  int chainCount = 0;
+  double lastChainDuration = 0.0;
+  double lastChainDps = 0.0;
+  double lastChainAttackSpeedMult = 1.0;
+  Vector2? lastChainAnchor;
 
   @override
   bool get isTargetAlive => true;
@@ -66,6 +74,26 @@ class _MockCombatTarget extends CombatTarget {
   }) {
     markHitBySwing(swingId);
     totalDamage += damage;
+  }
+
+  @override
+  void receiveContinuousDamage(double damage, {bool isFire = true}) {
+    continuousDamage += damage;
+    totalDamage += damage;
+  }
+
+  @override
+  void applyFireChain({
+    required double durationSeconds,
+    required double damagePerSecond,
+    required double attackSpeedMultiplier,
+    required Vector2 anchorPos,
+  }) {
+    chainCount += 1;
+    lastChainDuration = durationSeconds;
+    lastChainDps = damagePerSecond;
+    lastChainAttackSpeedMult = attackSpeedMultiplier;
+    lastChainAnchor = anchorPos.clone();
   }
 }
 
@@ -1508,7 +1536,7 @@ void main() {
     });
   });
 
-  group('Always Run toggle (Hotkey O)', () {
+  group('Always Run toggle (Hotkey R)', () {
     test('Always Run moves immediately at runSpeed across all 4 movement modes and toggles live mid-walk', () {
       var cfg = GameConfig.defaults().copyWith(
         hero: GameConfig.defaults().hero.copyWith(
@@ -1629,7 +1657,7 @@ void main() {
       expect(move.update(0.10, movementLocked: false).x, closeTo(34.0, 1e-4));
     });
 
-    test('Hotkey O toggles Always Run in CombatPrototypeGame and YAML round-trips alwaysRun', () {
+    test('Hotkey R toggles Always Run in CombatPrototypeGame and YAML round-trips alwaysRun', () {
       final cfg = GameConfig.defaults();
       expect(cfg.hero.alwaysRun, isFalse);
 
@@ -1651,6 +1679,7 @@ void main() {
         obstacles: const [],
         visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
       );
+      game.sprites = sprites;
       game.combat = HeroCombatController(config: cfg);
       game.movement = HeroMovementController(config: cfg);
       game.hero = HeroComponent(
@@ -1665,18 +1694,18 @@ void main() {
       );
       game.isReady = true;
 
-      const oDown = KeyDownEvent(
-        physicalKey: PhysicalKeyboardKey.keyO,
-        logicalKey: LogicalKeyboardKey.keyO,
+      const rDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyR,
+        logicalKey: LogicalKeyboardKey.keyR,
         timeStamp: Duration(milliseconds: 100),
       );
-      game.onKeyEvent(oDown, {LogicalKeyboardKey.keyO});
+      game.onKeyEvent(rDown, {LogicalKeyboardKey.keyR});
       expect(game.config.hero.alwaysRun, isTrue);
       expect(game.movement.alwaysRun, isTrue);
       expect(game.hudNotifier.value.alwaysRun, isTrue);
 
-      // Second O press toggles back OFF
-      game.onKeyEvent(oDown, {LogicalKeyboardKey.keyO});
+      // Second R press toggles back OFF
+      game.onKeyEvent(rDown, {LogicalKeyboardKey.keyR});
       expect(game.config.hero.alwaysRun, isFalse);
       expect(game.movement.alwaysRun, isFalse);
       expect(game.hudNotifier.value.alwaysRun, isFalse);
@@ -1706,12 +1735,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('[O] RUN: OFF'), findsOneWidget);
+      expect(find.text('[R] RUN: OFF'), findsOneWidget);
 
-      await tester.tap(find.text('[O] RUN: OFF'));
+      await tester.tap(find.text('[R] RUN: OFF'));
       await tester.pumpAndSettle();
       expect(game.config.hero.alwaysRun, isTrue);
-      expect(find.text('[O] RUN: ON'), findsOneWidget);
+      expect(find.text('[R] RUN: ON'), findsOneWidget);
 
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -2846,6 +2875,502 @@ void main() {
         game.update(0.02);
       }
       expect(game.movement.state, MovementState.walking);
+    });
+  });
+
+  group('Energy System & UIOP Character Abilities', () {
+    CombatPrototypeGame buildAbilityTestGame({
+      GameConfig? config,
+      List<CombatTarget> targets = const [],
+      List<ArenaObstacle> obstacles = const [],
+    }) {
+      final cfg = config ?? GameConfig.defaults();
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: RoomType.training,
+        arenaWidth: 2400,
+        arenaHeight: 1600,
+        sprites: sprites,
+        obstacles: obstacles,
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      game.sprites = sprites;
+      game.combat = HeroCombatController(config: cfg);
+      game.movement = HeroMovementController(config: cfg);
+      game.hero = HeroComponent(
+        startPos: Vector2(400, 400),
+        sprites: sprites,
+        combat: game.combat,
+        movement: game.movement,
+        configGetter: () => game.config,
+        arenaGetter: () => arena,
+        targetsGetter: () => targets,
+        onHeroDied: () {},
+      );
+      game.isReady = true;
+      return game;
+    }
+
+    test('Energy starts at 100, regenerates +1/s, restores +5 on kill, and blocks unaffordable casts', () {
+      final game = buildAbilityTestGame();
+      expect(game.hero.maxEnergy, 100.0);
+      expect(game.hero.energy, 100.0);
+
+      // Spend 20 energy -> 80
+      expect(game.useFireShield(), isTrue);
+      expect(game.hero.energy, closeTo(80.0, 1e-6));
+
+      // Passive regen: 3 seconds -> +3 energy
+      for (var i = 0; i < 60; i++) {
+        game.hero.stepHero(0.05, heldWasd: null);
+      }
+      expect(game.hero.energy, closeTo(83.0, 1e-3));
+
+      // Restore 5 energy on kill -> 88
+      game.hero.restoreEnergy(game.config.abilities.energyOnKill);
+      expect(game.hero.energy, closeTo(88.0, 1e-3));
+
+      // Clamped at 100 max energy
+      game.hero.restoreEnergy(50.0);
+      expect(game.hero.energy, 100.0);
+
+      // Drain energy below Fire Chain cost (25) -> Fire Chain fails
+      game.hero.energy = 10.0;
+      expect(game.useFireChain(), isFalse);
+      expect(game.hero.energy, closeTo(10.0, 1e-6));
+    });
+
+    test('U (Fire Shield): costs 20 energy, lasts 20s, deals 30 DPS in sword radius, absorbs 300 dmg, and refreshes on re-press', () {
+      final targetIn = _MockCombatTarget(position: Vector2(480, 400), bodyRadius: 20.0);
+      final targetOut = _MockCombatTarget(position: Vector2(650, 400), bodyRadius: 20.0);
+      final game = buildAbilityTestGame(targets: [targetIn, targetOut]);
+
+      // Cast U via hotkey
+      const uDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyU,
+        logicalKey: LogicalKeyboardKey.keyU,
+        timeStamp: Duration(milliseconds: 100),
+      );
+      game.onKeyEvent(uDown, {LogicalKeyboardKey.keyU});
+      expect(game.hero.energy, closeTo(80.0, 1e-6));
+      expect(game.hero.isFireShieldActive, isTrue);
+      expect(game.hero.fireShieldRemaining, closeTo(300.0, 1e-6));
+      expect(game.hero.fireShieldDurationRemaining, closeTo(20.0, 1e-6));
+
+      // Step 2.0 seconds -> 60 fire damage dealt to targetIn, 0 to targetOut
+      for (var i = 0; i < 40; i++) {
+        game.hero.stepHero(0.05, heldWasd: null);
+      }
+      expect(targetIn.continuousDamage, closeTo(60.0, 0.5));
+      expect(targetOut.continuousDamage, 0.0);
+      expect(game.hero.fireShieldDurationRemaining, closeTo(18.0, 0.05));
+
+      // Take 120 damage -> absorbed by shield, hero HP stays 250
+      game.hero.takeDamage(120.0);
+      expect(game.hero.hp, closeTo(250.0, 1e-6));
+      expect(game.hero.fireShieldRemaining, closeTo(180.0, 1e-6));
+      expect(game.hero.isFireShieldActive, isTrue);
+
+      // Re-press U -> costs 20 energy, refreshes duration to 20s and restores barrier to 300
+      final energyBeforeRefresh = game.hero.energy;
+      game.onKeyEvent(uDown, {LogicalKeyboardKey.keyU});
+      expect(game.hero.energy, closeTo(energyBeforeRefresh - 20.0, 1e-3));
+      expect(game.hero.fireShieldRemaining, closeTo(300.0, 1e-6));
+      expect(game.hero.fireShieldDurationRemaining, closeTo(20.0, 1e-6));
+
+      // Clear invuln timer then deal 340 damage -> breaks shield (300 absorbed), 40 overflows to HP
+      game.hero.stepHero(0.5, heldWasd: null);
+      game.hero.takeDamage(340.0);
+      expect(game.hero.isFireShieldActive, isFalse);
+      expect(game.hero.fireShieldRemaining, 0.0);
+      expect(game.hero.hp, closeTo(210.0, 1e-6));
+
+      // Verify duration expiration after 20s deactivates shield
+      game.hero.energy = 100.0;
+      game.useFireShield();
+      expect(game.hero.isFireShieldActive, isTrue);
+      for (var i = 0; i < 405; i++) {
+        game.hero.stepHero(0.05, heldWasd: null);
+      }
+      expect(game.hero.isFireShieldActive, isFalse);
+    });
+
+    test('I (Fire Chakram): 10 energy throw, 2x run speed, 2x hero radius, 100 DPS, free hover (5s) & return, plus 2nd throw while returning', () {
+      final cfg = GameConfig.defaults();
+      final target = _MockCombatTarget(position: Vector2(540, 400), bodyRadius: 20.0);
+      final game = buildAbilityTestGame(config: cfg, targets: [target]);
+      game.movement.facing = Direction8.east;
+      game.combat.facing = Direction8.east;
+
+      const iDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyI,
+        logicalKey: LogicalKeyboardKey.keyI,
+        timeStamp: Duration(milliseconds: 100),
+      );
+
+      // 1st press: throw chakram #1 (costs 10 energy)
+      game.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
+      expect(game.hero.energy, closeTo(90.0, 1e-6));
+      expect(game.activeChakrams.length, 1);
+      final c1 = game.activeChakrams.first;
+      expect(c1.phase, ChakramPhase.outbound);
+      expect(c1.speed, closeTo(cfg.hero.runSpeed * 2.0, 1e-5));
+      expect(c1.radius, closeTo(cfg.hero.hitboxRadius * 2.0, 1e-5));
+      expect(c1.maxDistance, closeTo(1280.0, 1e-5));
+
+      // Fly ~0.2s east -> reaches target around x=532 (distance ~132px)
+      for (var i = 0; i < 4; i++) {
+        c1.update(0.05);
+      }
+      expect(c1.position.x, closeTo(400.0 + 660.0 * 0.2, 1.0));
+      expect(target.continuousDamage, greaterThan(0.0));
+
+      // 2nd press while outbound: stops in place for 5s, costs 0 energy!
+      game.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
+      expect(game.hero.energy, closeTo(90.0, 1e-6));
+      expect(c1.phase, ChakramPhase.hovering);
+      expect(c1.hoverRemaining, closeTo(5.0, 1e-5));
+
+      // Hover for 1.0s over target -> stays stationary and deals 100 DPS
+      final hoverPos = c1.position.clone();
+      final dmgBeforeHover = target.continuousDamage;
+      for (var i = 0; i < 20; i++) {
+        c1.update(0.05);
+      }
+      expect(c1.position.distanceTo(hoverPos), closeTo(0.0, 1e-6));
+      expect(target.continuousDamage - dmgBeforeHover, closeTo(100.0, 0.5));
+      expect(c1.hoverRemaining, closeTo(4.0, 0.05));
+
+      // 3rd press while hovering: returns immediately to hero, costs 0 energy!
+      game.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
+      expect(game.hero.energy, closeTo(90.0, 1e-6));
+      expect(c1.phase, ChakramPhase.returning);
+
+      // While c1 is returning, pressing I again throws a SECOND chakram (costs 10 energy)!
+      game.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
+      expect(game.hero.energy, closeTo(80.0, 1e-6));
+      expect(game.activeChakrams.length, 2);
+      final c2 = game.activeChakrams.last;
+      expect(c2.phase, ChakramPhase.outbound);
+
+      // Let c2 travel full 1 screen length (1280px at 660px/s -> ~1.94s) -> auto-returns
+      for (var i = 0; i < 45; i++) {
+        c2.update(0.05);
+      }
+      expect(c2.phase, ChakramPhase.returning);
+    });
+
+    test('O (Fire Chain) + P (Fire Spirit): roots enemies, slows attack speed 50%, deals 100 DPS, casts around BOTH hero & spirit, and P teleports free', () {
+      final cfg = GameConfig.defaults();
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: RoomType.battle,
+        arenaWidth: 2400,
+        arenaHeight: 1600,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+
+      // Create two real EnemyMonsters: one near hero (x=470), one far ahead where Fire Spirit travels (x=760)
+      var heroHits = 0;
+      late EnemyMonster nearMonster;
+      late EnemyMonster farMonster;
+      final monsters = <EnemyMonster>[];
+
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      game.sprites = sprites;
+      game.combat = HeroCombatController(config: cfg);
+      game.movement = HeroMovementController(config: cfg);
+      game.hero = HeroComponent(
+        startPos: Vector2(400, 400),
+        sprites: sprites,
+        combat: game.combat,
+        movement: game.movement,
+        configGetter: () => game.config,
+        arenaGetter: () => arena,
+        targetsGetter: () => monsters,
+        onHeroDied: () {},
+      );
+      game.isReady = true;
+
+      nearMonster = EnemyMonster(
+        archetype: MonsterArchetype.melee,
+        spawnPos: Vector2(490, 400), // distance 90 <= sword.range (105) + bodyRadius (24)
+        sprites: sprites,
+        arena: arena,
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+        configGetter: () => cfg,
+        cameraWidthGetter: () => 1280.0,
+        heroPosGetter: () => game.hero.position,
+        heroRadiusGetter: () => game.hero.hitboxRadius,
+        siblingsGetter: () => monsters,
+        onDamageHero: (_) => heroHits += 1,
+        onKilled: (_) {},
+        hpMultiplier: 5.0,
+        damageMultiplier: 1.0,
+        speedMultiplier: 1.0,
+        tierNumber: 1,
+      );
+      farMonster = EnemyMonster(
+        archetype: MonsterArchetype.melee,
+        spawnPos: Vector2(760, 400), // far from hero, near spirit after 1.0s
+        sprites: sprites,
+        arena: arena,
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+        configGetter: () => cfg,
+        cameraWidthGetter: () => 1280.0,
+        heroPosGetter: () => game.hero.position,
+        heroRadiusGetter: () => game.hero.hitboxRadius,
+        siblingsGetter: () => monsters,
+        onDamageHero: (_) => heroHits += 1,
+        onKilled: (_) {},
+        hpMultiplier: 5.0,
+        damageMultiplier: 1.0,
+        speedMultiplier: 1.0,
+        tierNumber: 1,
+      );
+      monsters.addAll([nearMonster, farMonster]);
+
+      // Override active targets via direct apply check + real spirit movement
+      final spirit = FireSpiritComponent(
+        origin: game.hero.position.clone(),
+        directionAngle: 0.0,
+        speed: cfg.hero.runSpeed,
+        radius: cfg.hero.hitboxRadius * cfg.abilities.fireSpirit.radiusHeroMultiplier,
+        maxDistance: 1280.0 * 0.5, // 640px
+        damagePerSecond: 50.0,
+        sprites: sprites,
+        targetsGetter: () => monsters,
+        onExpired: (_) {},
+      );
+      // Advance spirit 1.0s at 330 px/s -> reaches x=730 (30px from farMonster at x=760)
+      for (var i = 0; i < 20; i++) {
+        spirit.update(0.05);
+      }
+      expect(spirit.position.x, closeTo(730.0, 1.0));
+      // Passed through nearMonster at x=490 -> dealt fire spirit damage!
+      expect(nearMonster.hp, lessThan(nearMonster.maxHp));
+
+      // Verify EnemyMonster Fire Chain behavior directly (root + 50% slower attack + 100 DPS for 2s)
+      final posBeforeRoot = farMonster.position.clone();
+      final hpBeforeChain = farMonster.hp;
+      farMonster.applyFireChain(
+        durationSeconds: 2.0,
+        damagePerSecond: 100.0,
+        attackSpeedMultiplier: 0.5,
+        anchorPos: spirit.position,
+      );
+      expect(farMonster.isFireChained, isTrue);
+      expect(farMonster.effectiveAttackSpeedMultiplier, closeTo(0.5, 1e-6));
+
+      // Update 1.0s: farMonster cannot move toward hero and loses 100 HP
+      for (var i = 0; i < 20; i++) {
+        farMonster.update(0.05);
+      }
+      expect(farMonster.position.distanceTo(posBeforeRoot), closeTo(0.0, 1e-6));
+      expect(hpBeforeChain - farMonster.hp, closeTo(100.0, 0.5));
+
+      // Verify 50% slower attack speed on nearMonster within melee range:
+      nearMonster.position.setValues(440, 400); // within melee attackRange (58)
+      nearMonster.applyFireChain(
+        durationSeconds: 2.0,
+        damagePerSecond: 100.0,
+        attackSpeedMultiplier: 0.5,
+        anchorPos: game.hero.position,
+      );
+      // Normal windup is 0.42s; at 50% speed it takes 0.84s!
+      // After 0.50s (past normal windup, before slowed windup), it must NOT have struck yet!
+      for (var i = 0; i < 10; i++) {
+        nearMonster.update(0.05);
+      }
+      expect(heroHits, 0);
+      // After another 0.45s (total 0.95s > 0.84s), the slowed strike lands!
+      for (var i = 0; i < 9; i++) {
+        nearMonster.update(0.05);
+      }
+      expect(heroHits, 1);
+
+      // Verify P press launches spirit (15 energy), O casts around both, 2nd P press teleports free (0 energy)
+      final pTarget = _MockCombatTarget(position: Vector2(450, 400));
+      final spiritTarget = _MockCombatTarget(position: Vector2(730, 400));
+      final game2 = buildAbilityTestGame(targets: [pTarget, spiritTarget]);
+      game2.movement.facing = Direction8.east;
+      game2.combat.facing = Direction8.east;
+
+      const pDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyP,
+        logicalKey: LogicalKeyboardKey.keyP,
+        timeStamp: Duration(milliseconds: 100),
+      );
+      const oDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyO,
+        logicalKey: LogicalKeyboardKey.keyO,
+        timeStamp: Duration(milliseconds: 200),
+      );
+
+      // 1st P: spawns Fire Spirit (15 energy)
+      game2.onKeyEvent(pDown, {LogicalKeyboardKey.keyP});
+      expect(game2.hero.energy, closeTo(85.0, 1e-6));
+      expect(game2.activeFireSpirit, isNotNull);
+
+      // Move spirit 1.0s to x=730 (near spiritTarget)
+      for (var i = 0; i < 20; i++) {
+        game2.activeFireSpirit!.update(0.05);
+      }
+      expect(game2.activeFireSpirit!.position.x, closeTo(730.0, 1.0));
+
+      // Press O while spirit is active: costs 25 energy, chains BOTH player's target and spirit's target!
+      game2.onKeyEvent(oDown, {LogicalKeyboardKey.keyO});
+      expect(game2.hero.energy, closeTo(60.0, 1e-6));
+      expect(pTarget.chainCount, 1);
+      expect(pTarget.lastChainDuration, closeTo(2.0, 1e-6));
+      expect(pTarget.lastChainDps, closeTo(100.0, 1e-6));
+      expect(pTarget.lastChainAttackSpeedMult, closeTo(0.5, 1e-6));
+      expect(spiritTarget.chainCount, 1);
+      expect(spiritTarget.lastChainDuration, closeTo(2.0, 1e-6));
+      expect(spiritTarget.lastChainDps, closeTo(100.0, 1e-6));
+      expect(spiritTarget.lastChainAttackSpeedMult, closeTo(0.5, 1e-6));
+
+      // 2nd P: teleports hero to spirit position for 0 energy and consumes spirit!
+      final spiritPosBeforeTeleport = game2.activeFireSpirit!.position.clone();
+      game2.onKeyEvent(pDown, {LogicalKeyboardKey.keyP});
+      expect(game2.hero.energy, closeTo(60.0, 1e-6));
+      expect(game2.activeFireSpirit, isNull);
+      expect(game2.hero.position.distanceTo(spiritPosBeforeTeleport), closeTo(0.0, 1e-3));
+
+      // Casting an ability mid-attack does NOT interrupt weapon combo state
+      game2.combat.requestAttack(AttackKind.light);
+      expect(game2.combat.isAttacking, isTrue);
+      expect(game2.useFireShield(), isTrue);
+      expect(game2.combat.isAttacking, isTrue);
+    });
+
+    test('YAML config round-trips all abilities and energy parameters', () {
+      final original = GameConfig.defaults();
+      final reparsed = GameConfig.fromYamlString(original.toYamlString());
+
+      expect(reparsed.abilities.maxEnergy, 100.0);
+      expect(reparsed.abilities.energyRegenPerSecond, 1.0);
+      expect(reparsed.abilities.energyOnKill, 5.0);
+      expect(reparsed.abilities.fireShield.energyCost, 20.0);
+      expect(reparsed.abilities.fireShield.damagePerSecond, 30.0);
+      expect(reparsed.abilities.fireShield.absorbDamage, 300.0);
+      expect(reparsed.abilities.fireShield.durationSeconds, 20.0);
+      expect(reparsed.abilities.fireChakram.energyCost, 10.0);
+      expect(reparsed.abilities.fireChakram.damagePerSecond, 100.0);
+      expect(reparsed.abilities.fireChakram.speedRunMultiplier, 2.0);
+      expect(reparsed.abilities.fireChakram.maxDistanceScreenFraction, 1.0);
+      expect(reparsed.abilities.fireChakram.hoverDurationSeconds, 5.0);
+      expect(reparsed.abilities.fireChakram.radiusHeroMultiplier, 2.0);
+      expect(reparsed.abilities.fireChain.energyCost, 25.0);
+      expect(reparsed.abilities.fireChain.damagePerSecond, 100.0);
+      expect(reparsed.abilities.fireChain.durationSeconds, 2.0);
+      expect(reparsed.abilities.fireChain.attackSpeedSlowPercent, 50.0);
+      expect(reparsed.abilities.fireSpirit.energyCost, 15.0);
+      expect(reparsed.abilities.fireSpirit.damagePerSecond, 50.0);
+      expect(reparsed.abilities.fireSpirit.speedRunMultiplier, 1.0);
+      expect(reparsed.abilities.fireSpirit.maxDistanceScreenFraction, 0.5);
+    });
+
+    testWidgets('HUD renders Energy bar and UIOP ability buttons cleanly without overflow', (
+      tester,
+    ) async {
+      final cfg = GameConfig.defaults();
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GameHudOverlay(
+              game: game,
+              isConfigOpen: false,
+              onToggleConfig: () {},
+              onRestoreGameFocus: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('ENERGY 100 / 100'), findsOneWidget);
+      expect(find.text('[U] Fire Shield'), findsOneWidget);
+      expect(find.text('[I] Fire Chakram'), findsOneWidget);
+      expect(find.text('[O] Fire Chain'), findsOneWidget);
+      expect(find.text('[P] Fire Spirit'), findsOneWidget);
+
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    });
+
+    test('Training Room Energy Circle regenerates 50 energy/s when hero stands inside and 1/s outside', () {
+      final cfg = GameConfig.defaults();
+      expect(cfg.trainingRoom.energyCircleRegenPerSecond, 50.0);
+      final reparsed = GameConfig.fromYamlString(cfg.toYamlString());
+      expect(reparsed.trainingRoom.energyCircleRegenPerSecond, 50.0);
+      expect(reparsed.trainingRoom.energyCircleRadius, cfg.trainingRoom.energyCircleRadius);
+
+      final circle = EnergyCircleComponent(
+        worldPos: Vector2(560, 560),
+        radius: cfg.trainingRoom.energyCircleRadius,
+        regenPerSecond: cfg.trainingRoom.energyCircleRegenPerSecond,
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      final game = buildAbilityTestGame(config: cfg);
+
+      // Outside circle: hero regenerates 1 energy/sec
+      game.hero.position.setValues(200, 200);
+      game.hero.energy = 10.0;
+      expect(circle.containsPosition(game.hero.position), isFalse);
+      for (var i = 0; i < 20; i++) {
+        game.hero.stepHero(
+          0.05,
+          heldWasd: null,
+          energyRegenOverridePerSecond:
+              circle.containsPosition(game.hero.position)
+                  ? circle.regenPerSecond
+                  : null,
+        );
+      }
+      expect(game.hero.energy, closeTo(11.0, 1e-3));
+
+      // Inside circle: hero regenerates 50 energy/sec (1.0s -> +50 energy -> 61.0)
+      game.hero.position.setValues(560, 560);
+      expect(circle.containsPosition(game.hero.position), isTrue);
+      circle.isHeroInside = true;
+      for (var i = 0; i < 20; i++) {
+        circle.update(0.05);
+        game.hero.stepHero(
+          0.05,
+          heldWasd: null,
+          energyRegenOverridePerSecond:
+              circle.containsPosition(game.hero.position)
+                  ? circle.regenPerSecond
+                  : null,
+        );
+      }
+      expect(game.hero.energy, closeTo(61.0, 1e-3));
+
+      // Verify clean canvas rendering both active & idle
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder, const ui.Rect.fromLTWH(-200, -200, 400, 400));
+      circle.render(canvas);
+      circle.isHeroInside = false;
+      circle.update(0.05);
+      circle.render(canvas);
+      recorder.endRecording().dispose();
     });
   });
 }

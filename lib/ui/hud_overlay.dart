@@ -4,6 +4,7 @@ import '../combat/combat_controller.dart';
 import '../combat/movement_controller.dart';
 import '../config/game_config.dart';
 import '../game/combat_game.dart';
+import '../game/components/ability_components.dart';
 
 class GameHudOverlay extends StatelessWidget {
   const GameHudOverlay({
@@ -29,77 +30,61 @@ class GameHudOverlay extends StatelessWidget {
             padding: const EdgeInsets.all(12.0),
             child: Stack(
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Top Row: Room & HP | Stats | Controls & Config Toggle
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      runSpacing: 8,
-                      spacing: 8,
-                      children: [
-                        _buildHeroAndRoomCard(snap),
-                        _buildRoomTelemetryCard(snap),
-                        _buildRightControls(snap),
-                      ],
-                    ),
-                    if (snap.bannerMessage != null) ...[
-                      const SizedBox(height: 10),
-                      Center(
-                        child: IgnorePointer(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xDD1E1B2E),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: const Color(0xFFF59E0B),
-                                width: 1.2,
+                // Top Row: Room & HP/Energy | Stats | Controls & Config Toggle
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        runSpacing: 6,
+                        spacing: 8,
+                        children: [
+                          _buildHeroAndRoomCard(snap),
+                          _buildRoomTelemetryCard(snap),
+                          _buildRightControls(snap),
+                        ],
+                      ),
+                      if (snap.bannerMessage != null) ...[
+                        const SizedBox(height: 8),
+                        Center(
+                          child: IgnorePointer(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 8,
                               ),
-                            ),
-                            child: Text(
-                              snap.bannerMessage!,
-                              style: const TextStyle(
-                                color: Color(0xFFFEF3C7),
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13,
+                              decoration: BoxDecoration(
+                                color: const Color(0xDD1E1B2E),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: const Color(0xFFF59E0B),
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: Text(
+                                snap.bannerMessage!,
+                                style: const TextStyle(
+                                  color: Color(0xFFFEF3C7),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
-                    const Spacer(),
-                    // Bottom Center: Live 4-phase Combo Timeline + Weapon Bar
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 700),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            RepaintBoundary(
-                              child: _buildPhaseTimelinePanel(snap),
-                            ),
-                            const SizedBox(height: 8),
-                            RepaintBoundary(
-                              child: _buildWeaponAndControlsBar(snap),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
                 // Left-side Hit Timing Log (Training Room only)
                 if (snap.room == RoomType.training)
                   Positioned(
                     left: 0,
-                    top: 64,
-                    bottom: 180,
+                    top: 76,
+                    bottom: 205,
                     child: RepaintBoundary(
                       child: _buildTrainingHitLogPanel(snap),
                     ),
@@ -108,12 +93,35 @@ class GameHudOverlay extends StatelessWidget {
                 if (snap.room == RoomType.training && !isConfigOpen)
                   Positioned(
                     right: 0,
-                    top: 60,
-                    bottom: 148,
+                    top: 76,
+                    bottom: 185,
                     child: RepaintBoundary(
                       child: _buildTrainingWeaponCombosPanel(snap),
                     ),
                   ),
+                // Bottom Center: Live 4-phase Combo Timeline + UIOP Abilities + Weapon Bar
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 760),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        RepaintBoundary(
+                          child: _buildPhaseTimelinePanel(snap),
+                        ),
+                        const SizedBox(height: 5),
+                        RepaintBoundary(
+                          child: _buildAbilitiesBar(snap),
+                        ),
+                        const SizedBox(height: 5),
+                        RepaintBoundary(
+                          child: _buildWeaponAndControlsBar(snap),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -632,10 +640,16 @@ class GameHudOverlay extends StatelessWidget {
     final hpRatio = snap.heroMaxHp <= 0
         ? 0.0
         : (snap.heroHp / snap.heroMaxHp).clamp(0.0, 1.0);
+    final energyRatio = snap.heroMaxEnergy <= 0
+        ? 0.0
+        : (snap.heroEnergy / snap.heroMaxEnergy).clamp(0.0, 1.0);
+    final shieldRatio = snap.fireShieldMax <= 0
+        ? 0.0
+        : (snap.fireShieldRemaining / snap.fireShieldMax).clamp(0.0, 1.0);
     final isBattle = snap.room == RoomType.battle;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: const Color(0xD911131A),
         borderRadius: BorderRadius.circular(10),
@@ -671,27 +685,81 @@ class GameHudOverlay extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                'HERO HP  ${snap.heroHp.toStringAsFixed(0)} / ${snap.heroMaxHp.toStringAsFixed(0)}',
-                style: const TextStyle(
-                  color: Color(0xFFE2E8F0),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'HP ${snap.heroHp.toStringAsFixed(0)}/${snap.heroMaxHp.toStringAsFixed(0)}',
+                    style: const TextStyle(
+                      color: Color(0xFFE2E8F0),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (snap.isFireShieldActive) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      'SHIELD ${snap.fireShieldRemaining.toStringAsFixed(0)} (${snap.fireShieldDurationRemaining.toStringAsFixed(0)}s)',
+                      style: const TextStyle(
+                        color: Color(0xFFFB923C),
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 3),
+              SizedBox(
+                width: 150,
+                height: 7,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      LinearProgressIndicator(
+                        value: hpRatio,
+                        backgroundColor: const Color(0xFF1E293B),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          hpRatio > 0.35
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFFF97316),
+                        ),
+                      ),
+                      if (snap.isFireShieldActive)
+                        Align(
+                          alignment: Alignment.bottomLeft,
+                          child: FractionallySizedBox(
+                            widthFactor: shieldRatio,
+                            heightFactor: 0.42,
+                            child: Container(color: const Color(0xFFFBBF24)),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 4),
+              Text(
+                'ENERGY ${snap.heroEnergy.floor()} / ${snap.heroMaxEnergy.toStringAsFixed(0)}',
+                style: const TextStyle(
+                  color: Color(0xFF7DD3FC),
+                  fontSize: 10.0,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
               SizedBox(
-                width: 135,
-                height: 8,
+                width: 150,
+                height: 6,
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(3),
                   child: LinearProgressIndicator(
-                    value: hpRatio,
+                    value: energyRatio,
                     backgroundColor: const Color(0xFF1E293B),
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      hpRatio > 0.35
-                          ? const Color(0xFFDC2626)
-                          : const Color(0xFFF97316),
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      Color(0xFF0EA5E9),
                     ),
                   ),
                 ),
@@ -974,7 +1042,7 @@ class GameHudOverlay extends StatelessWidget {
   Widget _buildAlwaysRunToggle(HudSnapshot snap) {
     final active = snap.alwaysRun;
     return Tooltip(
-      message: 'Toggle Always Run (Hotkey: O)',
+      message: 'Toggle Always Run (Hotkey: R)',
       child: InkWell(
         canRequestFocus: false,
         borderRadius: BorderRadius.circular(10),
@@ -1004,7 +1072,7 @@ class GameHudOverlay extends StatelessWidget {
               ),
               const SizedBox(width: 5),
               Text(
-                active ? '[O] RUN: ON' : '[O] RUN: OFF',
+                active ? '[R] RUN: ON' : '[R] RUN: OFF',
                 style: TextStyle(
                   color: active
                       ? const Color(0xFF67E8F9)
@@ -1023,13 +1091,13 @@ class GameHudOverlay extends StatelessWidget {
   String _controlsHintText(HeroMovementMode mode) {
     switch (mode) {
       case HeroMovementMode.instant8Way:
-        return 'WASD: Move • 2x: Dash • J/K/L: Atk • 1-3: Wpn';
+        return 'WASD: Move • J/K/L: Atk • UIOP: Skills • 1-3: Wpn';
       case HeroMovementMode.smoothTurn:
-        return 'WASD: Steer • 2x: Dash • J/K/L: Atk • 1-3: Wpn';
+        return 'WASD: Steer • J/K/L: Atk • UIOP: Skills • 1-3: Wpn';
       case HeroMovementMode.tankSteer:
-        return 'W/S: Move • A/D: Turn • J/K/L: Atk • 1-3: Wpn';
+        return 'W/S: Move • A/D: Turn • J/K/L: Atk • UIOP: Skills';
       case HeroMovementMode.momentumDrift:
-        return 'WASD: Drift • 2x: Dash • J/K/L: Atk • 1-3: Wpn';
+        return 'WASD: Drift • J/K/L: Atk • UIOP: Skills • 1-3: Wpn';
     }
   }
 
@@ -1380,6 +1448,190 @@ class GameHudOverlay extends StatelessWidget {
       case CombatFeedback.none:
         return const Color(0xFF94A3B8);
     }
+  }
+
+  Widget _buildAbilitiesBar(HudSnapshot snap) {
+    final ab = game.config.abilities;
+
+    // U: Fire Shield
+    final shieldCost = ab.fireShield.energyCost;
+    final shieldStatus = snap.isFireShieldActive
+        ? '${snap.fireShieldRemaining.round()} HP • ${snap.fireShieldDurationRemaining.toStringAsFixed(0)}s'
+        : '${ab.fireShield.damagePerSecond.round()} DPS • ${ab.fireShield.absorbDamage.round()} HP';
+
+    // I: Fire Chakram
+    final chakramPhase = snap.controllableChakramPhase;
+    final chakramIsFreeControl =
+        chakramPhase == ChakramPhase.outbound ||
+        chakramPhase == ChakramPhase.hovering;
+    final chakramCost = chakramIsFreeControl ? 0.0 : ab.fireChakram.energyCost;
+    final String chakramStatus;
+    if (chakramPhase == ChakramPhase.outbound) {
+      chakramStatus = 'PRESS I: STOP (5s)';
+    } else if (chakramPhase == ChakramPhase.hovering) {
+      chakramStatus =
+          'RETURN (${snap.chakramHoverRemaining.toStringAsFixed(1)}s)';
+    } else if (snap.activeChakramCount > 0) {
+      chakramStatus = 'RETURNING • READY';
+    } else {
+      chakramStatus = '${ab.fireChakram.damagePerSecond.round()} DPS';
+    }
+
+    // O: Fire Chain
+    final chainCost = ab.fireChain.energyCost;
+    final chainStatus = snap.fireSpiritActive
+        ? 'HERO + SPIRIT!'
+        : 'ROOT ${ab.fireChain.durationSeconds.toStringAsFixed(0)}s • ${ab.fireChain.damagePerSecond.round()} DPS';
+
+    // P: Fire Spirit
+    final spiritCost = snap.fireSpiritActive ? 0.0 : ab.fireSpirit.energyCost;
+    final spiritStatus = snap.fireSpiritActive
+        ? 'PRESS P: TELEPORT'
+        : '${ab.fireSpirit.damagePerSecond.round()} DPS • BLINK';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xD90F131C),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF475569)),
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildAbilitySlotButton(
+              slot: AbilitySlot.fireShield,
+              cost: shieldCost,
+              currentEnergy: snap.heroEnergy,
+              statusText: shieldStatus,
+              isHighlighted: snap.isFireShieldActive,
+              accent: const Color(0xFFF97316),
+            ),
+            const SizedBox(width: 6),
+            _buildAbilitySlotButton(
+              slot: AbilitySlot.fireChakram,
+              cost: chakramCost,
+              currentEnergy: snap.heroEnergy,
+              statusText: chakramStatus,
+              isHighlighted: chakramIsFreeControl,
+              accent: const Color(0xFFFB923C),
+            ),
+            const SizedBox(width: 6),
+            _buildAbilitySlotButton(
+              slot: AbilitySlot.fireChain,
+              cost: chainCost,
+              currentEnergy: snap.heroEnergy,
+              statusText: chainStatus,
+              isHighlighted: snap.fireSpiritActive,
+              accent: const Color(0xFFEF4444),
+            ),
+            const SizedBox(width: 6),
+            _buildAbilitySlotButton(
+              slot: AbilitySlot.fireSpirit,
+              cost: spiritCost,
+              currentEnergy: snap.heroEnergy,
+              statusText: spiritStatus,
+              isHighlighted: snap.fireSpiritActive,
+              accent: const Color(0xFFFACC15),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAbilitySlotButton({
+    required AbilitySlot slot,
+    required double cost,
+    required double currentEnergy,
+    required String statusText,
+    required bool isHighlighted,
+    required Color accent,
+  }) {
+    final canAfford = cost <= 0 || currentEnergy + 1e-6 >= cost;
+    final costLabel = cost <= 0 ? 'FREE' : '${cost.round()} EN';
+
+    return InkWell(
+      canRequestFocus: false,
+      borderRadius: BorderRadius.circular(8),
+      onTap: () {
+        game.triggerAbilityFromUi(slot);
+        onRestoreGameFocus();
+      },
+      child: Opacity(
+        opacity: canAfford ? 1.0 : 0.48,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: isHighlighted
+                ? accent.withValues(alpha: 0.28)
+                : const Color(0xFF161B26),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isHighlighted
+                  ? const Color(0xFFFDE047)
+                  : (canAfford ? accent.withValues(alpha: 0.75) : const Color(0xFF334155)),
+              width: isHighlighted ? 1.6 : 1.0,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '[${slot.keyLabel}] ${slot.label}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cost <= 0
+                          ? const Color(0x334ADE80)
+                          : const Color(0x330EA5E9),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      costLabel,
+                      style: TextStyle(
+                        color: cost <= 0
+                            ? const Color(0xFF86EFAC)
+                            : const Color(0xFF7DD3FC),
+                        fontSize: 9.0,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 1),
+              Text(
+                statusText,
+                style: TextStyle(
+                  color: isHighlighted
+                      ? const Color(0xFFFEF08A)
+                      : const Color(0xFF94A3B8),
+                  fontSize: 9.2,
+                  fontWeight: isHighlighted ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildWeaponAndControlsBar(HudSnapshot snap) {

@@ -295,7 +295,7 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                 ),
               ),
             _checkboxRow(
-              label: 'Always Run (Hotkey: O)',
+              label: 'Always Run (Hotkey: R)',
               description: cfg.hero.alwaysRun
                   ? 'ON: Moving immediately runs at Run Speed (2x tap still dashes)'
                   : 'OFF: Normal Walk Speed (double-tap + hold to run)',
@@ -354,6 +354,132 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               max: 420.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(hero: cfg.hero.copyWith(dashDistance: v)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _sectionCard(
+          title: 'Energy & Fire Abilities (U / I / O / P)',
+          accent: const Color(0xFFF97316),
+          children: [
+            _sliderRow(
+              label: 'Max Energy',
+              valueText: cfg.abilities.maxEnergy.toStringAsFixed(0),
+              value: cfg.abilities.maxEnergy.clamp(20.0, 300.0),
+              min: 20.0,
+              max: 300.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(maxEnergy: v.roundToDouble()),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Energy Regen / sec',
+              valueText: '${cfg.abilities.energyRegenPerSecond.toStringAsFixed(1)}/s',
+              value: cfg.abilities.energyRegenPerSecond.clamp(0.0, 20.0),
+              min: 0.0,
+              max: 20.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(energyRegenPerSecond: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Energy Restored On Kill',
+              valueText: '+${cfg.abilities.energyOnKill.toStringAsFixed(0)}',
+              value: cfg.abilities.energyOnKill.clamp(0.0, 50.0),
+              min: 0.0,
+              max: 50.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(energyOnKill: v.roundToDouble()),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Fire Shield Cost / Absorb',
+              valueText:
+                  '${cfg.abilities.fireShield.energyCost.round()} EN • ${cfg.abilities.fireShield.absorbDamage.round()} HP',
+              value: cfg.abilities.fireShield.absorbDamage.clamp(50.0, 800.0),
+              min: 50.0,
+              max: 800.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireShield: cfg.abilities.fireShield.copyWith(
+                      absorbDamage: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Fire Shield DPS / Duration',
+              valueText:
+                  '${cfg.abilities.fireShield.damagePerSecond.round()} DPS • ${cfg.abilities.fireShield.durationSeconds.round()}s',
+              value: cfg.abilities.fireShield.damagePerSecond.clamp(0.0, 150.0),
+              min: 0.0,
+              max: 150.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireShield: cfg.abilities.fireShield.copyWith(
+                      damagePerSecond: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[I] Fire Chakram DPS',
+              valueText: '${cfg.abilities.fireChakram.damagePerSecond.round()} DPS',
+              value: cfg.abilities.fireChakram.damagePerSecond.clamp(10.0, 300.0),
+              min: 10.0,
+              max: 300.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireChakram: cfg.abilities.fireChakram.copyWith(
+                      damagePerSecond: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[O] Fire Chain DPS / Root',
+              valueText:
+                  '${cfg.abilities.fireChain.damagePerSecond.round()} DPS • ${cfg.abilities.fireChain.durationSeconds.toStringAsFixed(1)}s',
+              value: cfg.abilities.fireChain.damagePerSecond.clamp(10.0, 300.0),
+              min: 10.0,
+              max: 300.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireChain: cfg.abilities.fireChain.copyWith(
+                      damagePerSecond: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[P] Fire Spirit DPS',
+              valueText: '${cfg.abilities.fireSpirit.damagePerSecond.round()} DPS',
+              value: cfg.abilities.fireSpirit.damagePerSecond.clamp(10.0, 200.0),
+              min: 10.0,
+              max: 200.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireSpirit: cfg.abilities.fireSpirit.copyWith(
+                      damagePerSecond: v.roundToDouble(),
+                    ),
+                  ),
+                ),
               ),
             ),
           ],

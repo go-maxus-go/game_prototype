@@ -32,10 +32,18 @@ class DummyMonster extends CombatTarget {
   double _timeSinceLastHit = 999.0;
   double _hitFlashTimer = 0.0;
   double _stunTimer = 0.0;
+  double _fireChainTimer = 0.0;
+  double _fireChainDps = 0.0;
+  Vector2? _fireChainAnchor;
+  double _burnVisualTimer = 0.0;
+  double _fireDmgPopupAccum = 0.0;
+  double _fireDmgPopupCooldown = 0.0;
   Vector2 _visualShakeOffset = Vector2.zero();
   double _animTime = 0.0;
   String _cachedLabelText = '';
   TextPainter? _cachedLabelPainter;
+
+  bool get isFireChained => _fireChainTimer > 0.0;
 
   static final ui.Paint _ringPaint = ui.Paint()
     ..style = ui.PaintingStyle.stroke
@@ -63,6 +71,28 @@ class DummyMonster extends CombatTarget {
     ..color = const Color(0xFFEF4444);
   static final ui.Paint _regenPaint = ui.Paint()
     ..color = const Color(0xFF38BDF8);
+  static final ui.Paint _fireChainGlowPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 7.0
+    ..strokeCap = ui.StrokeCap.round
+    ..color = const Color(0x66FF5500);
+  static final ui.Paint _fireChainLinkPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 2.6
+    ..strokeCap = ui.StrokeCap.round
+    ..color = const Color(0xFFFFD166);
+  static final ui.Paint _fireChainRingPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 3.0
+    ..color = const Color(0xEEFB923C);
+  static final ui.Paint _burnSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none
+    ..colorFilter = const ui.ColorFilter.mode(
+      Color(0x44FF6B00),
+      ui.BlendMode.srcATop,
+    );
+  static final ui.Paint _flameVfxPaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.low;
 
   // Rolling 4-second DPS meter for training feedback
   final List<(double timestamp, double dmg)> _recentHits = [];
@@ -160,6 +190,62 @@ class DummyMonster extends CombatTarget {
   }
 
   @override
+  void receiveContinuousDamage(double damage, {bool isFire = true}) {
+    if (damage <= 0) return;
+    _hp = math.max(1.0, _hp - damage);
+    _timeSinceLastHit = 0.0;
+    if (isFire) {
+      _burnVisualTimer = math.max(_burnVisualTimer, 0.22);
+    }
+    _recentHits.add((totalClock, damage));
+    _fireDmgPopupAccum += damage;
+    if (_fireDmgPopupCooldown <= 0.0 && _fireDmgPopupAccum >= 1.0) {
+      _flushFireDamagePopup();
+    }
+  }
+
+  void _flushFireDamagePopup() {
+    final shown = _fireDmgPopupAccum.round();
+    if (shown <= 0) return;
+    _fireDmgPopupAccum = 0.0;
+    _fireDmgPopupCooldown = 0.34;
+    parent?.add(
+      FloatingTextComponent(
+        worldPos: position + Vector2(0, -76),
+        text: '-$shown',
+        color: const Color(0xFFFB923C),
+        fontSize: 14.0,
+        duration: 0.55,
+      ),
+    );
+  }
+
+  @override
+  void applyFireChain({
+    required double durationSeconds,
+    required double damagePerSecond,
+    required double attackSpeedMultiplier,
+    required Vector2 anchorPos,
+  }) {
+    if (durationSeconds <= 0) return;
+    final wasChained = _fireChainTimer > 0.0;
+    _fireChainTimer = math.max(_fireChainTimer, durationSeconds);
+    _fireChainDps = math.max(_fireChainDps, damagePerSecond);
+    _fireChainAnchor = anchorPos.clone();
+    _burnVisualTimer = math.max(_burnVisualTimer, durationSeconds);
+    if (!wasChained) {
+      parent?.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2(0, -96),
+          text: 'CHAINED (${durationSeconds.toStringAsFixed(1)}s)',
+          color: const Color(0xFFF97316),
+          fontSize: 13.5,
+        ),
+      );
+    }
+  }
+
+  @override
   void update(double dt) {
     super.update(dt);
     totalClock += dt;
@@ -173,6 +259,24 @@ class DummyMonster extends CombatTarget {
 
     if (_hitFlashTimer > 0) {
       _hitFlashTimer = math.max(0.0, _hitFlashTimer - dt);
+    }
+    if (_burnVisualTimer > 0) {
+      _burnVisualTimer = math.max(0.0, _burnVisualTimer - dt);
+    }
+    if (_fireDmgPopupCooldown > 0) {
+      _fireDmgPopupCooldown = math.max(0.0, _fireDmgPopupCooldown - dt);
+      if (_fireDmgPopupCooldown == 0.0 && _fireDmgPopupAccum >= 1.0) {
+        _flushFireDamagePopup();
+      }
+    }
+    if (_fireChainTimer > 0) {
+      final tickDt = math.min(dt, _fireChainTimer);
+      _fireChainTimer = math.max(0.0, _fireChainTimer - dt);
+      receiveContinuousDamage(_fireChainDps * tickDt, isFire: true);
+      if (_fireChainTimer <= 0.0) {
+        _fireChainDps = 0.0;
+        _fireChainAnchor = null;
+      }
     }
 
     if (_visualShakeOffset.length2 > 0.05) {
@@ -221,10 +325,73 @@ class DummyMonster extends CombatTarget {
       drawH,
     );
 
+    // Fire Chain tether & ground shackle under dummy
+    if (_fireChainTimer > 0) {
+      final anchor = _fireChainAnchor;
+      if (anchor != null) {
+        final dx = anchor.x - position.x;
+        final dy = anchor.y - position.y;
+        final dist = math.sqrt(dx * dx + dy * dy);
+        if (dist > 4.0) {
+          final end = ui.Offset(dx, dy - 18.0);
+          const start = ui.Offset(0, -24.0);
+          canvas.drawLine(start, end, _fireChainGlowPaint);
+          final links = math.max(4, (dist / 14.0).round());
+          final nx = -dy / dist;
+          final ny = dx / dist;
+          for (var i = 0; i < links; i++) {
+            final t0 = i / links;
+            final t1 = (i + 0.65) / links;
+            final sway = math.sin(totalClock * 16.0 + i * 1.1) * 2.5;
+            final p0 = ui.Offset(
+              start.dx + (end.dx - start.dx) * t0 + nx * sway,
+              start.dy + (end.dy - start.dy) * t0 + ny * sway,
+            );
+            final p1 = ui.Offset(
+              start.dx + (end.dx - start.dx) * t1 + nx * sway,
+              start.dy + (end.dy - start.dy) * t1 + ny * sway,
+            );
+            canvas.drawLine(p0, p1, _fireChainLinkPaint);
+          }
+        }
+      }
+      final pulse = 1.0 + math.sin(totalClock * 14.0) * 0.08;
+      canvas.drawOval(
+        ui.Rect.fromCenter(
+          center: ui.Offset.zero,
+          width: bodyRadius * 2.35 * pulse,
+          height: bodyRadius * 1.7 * pulse,
+        ),
+        _fireChainGlowPaint,
+      );
+      canvas.drawOval(
+        ui.Rect.fromCenter(
+          center: ui.Offset.zero,
+          width: bodyRadius * 2.25 * pulse,
+          height: bodyRadius * 1.62 * pulse,
+        ),
+        _fireChainRingPaint,
+      );
+    }
+
     final paint = _hitFlashTimer > 0
         ? _hitFlashPaint
-        : (_stunTimer > 0 ? _stunPaint : _baseSpritePaint);
+        : (_stunTimer > 0
+              ? _stunPaint
+              : (_burnVisualTimer > 0 ? _burnSpritePaint : _baseSpritePaint));
     canvas.drawImageRect(sprites.treantSheet, src, dst, paint);
+
+    if (_burnVisualTimer > 0 && sprites.isLoaded) {
+      final fIdx = ((totalClock * 12.0).floor()) % 4;
+      final fSrc = ui.Rect.fromLTWH(fIdx * 128.0, 0, 128, 128);
+      final flameSize = _fireChainTimer > 0 ? 58.0 : 44.0;
+      final fDst = ui.Rect.fromCenter(
+        center: const ui.Offset(0, -34),
+        width: flameSize,
+        height: flameSize,
+      );
+      canvas.drawImageRect(sprites.fireFlameSheet, fSrc, fDst, _flameVfxPaint);
+    }
 
     // Stunned orbiting stars
     if (_stunTimer > 0) {

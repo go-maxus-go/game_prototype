@@ -72,7 +72,23 @@ class EnemyMonster extends CombatTarget {
   bool _facingLeft = false;
   double _attackAngle = 0.0;
 
+  // Fire Chain & continuous fire DoT state
+  double _fireChainTimer = 0.0;
+  double _fireChainDps = 0.0;
+  double _fireChainAttackSpeedMult = 1.0;
+  Vector2? _fireChainAnchor;
+  double _burnVisualTimer = 0.0;
+  double _fireDmgPopupAccum = 0.0;
+  double _fireDmgPopupCooldown = 0.0;
+
   Vector2 _knockbackVelocity = Vector2.zero();
+
+  bool get isFireChained => _fireChainTimer > 0.0;
+  double get fireChainRemaining => _fireChainTimer;
+  double get effectiveAttackSpeedMultiplier =>
+      _fireChainTimer > 0.0 ? _fireChainAttackSpeedMult : 1.0;
+  double get hp => _hp;
+  double get maxHp => _maxHp;
 
   // Cached Paints — avoid allocating ui.Paint/ColorFilter every frame for every monster
   static final ui.Paint _shadowPaint = ui.Paint()
@@ -111,6 +127,28 @@ class EnemyMonster extends CombatTarget {
   static final ui.Paint _meleeSlashArcPaint = ui.Paint()
     ..style = ui.PaintingStyle.stroke
     ..strokeCap = ui.StrokeCap.round;
+  static final ui.Paint _fireChainGlowPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 7.0
+    ..strokeCap = ui.StrokeCap.round
+    ..color = const ui.Color(0x66FF5500);
+  static final ui.Paint _fireChainLinkPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 2.6
+    ..strokeCap = ui.StrokeCap.round
+    ..color = const ui.Color(0xFFFFD166);
+  static final ui.Paint _fireChainRingPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 3.0
+    ..color = const ui.Color(0xEEFB923C);
+  static final ui.Paint _burnSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none
+    ..colorFilter = const ui.ColorFilter.mode(
+      ui.Color(0x44FF6B00),
+      ui.BlendMode.srcATop,
+    );
+  static final ui.Paint _flameVfxPaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.low;
 
   @override
   bool get isTargetAlive => !_dead && _hp > 0;
@@ -229,6 +267,71 @@ class EnemyMonster extends CombatTarget {
     }
   }
 
+  @override
+  void receiveContinuousDamage(double damage, {bool isFire = true}) {
+    if (_dead || damage <= 0) return;
+    _hp -= damage;
+    if (isFire) {
+      _burnVisualTimer = math.max(_burnVisualTimer, 0.22);
+    }
+    _fireDmgPopupAccum += damage;
+    if (_fireDmgPopupCooldown <= 0.0 && _fireDmgPopupAccum >= 1.0) {
+      _flushFireDamagePopup();
+    }
+    if (_hp <= 0) {
+      if (_fireDmgPopupAccum >= 0.5) {
+        _flushFireDamagePopup();
+      }
+      _die();
+    }
+  }
+
+  void _flushFireDamagePopup() {
+    final shown = _fireDmgPopupAccum.round();
+    if (shown <= 0) return;
+    _fireDmgPopupAccum = 0.0;
+    _fireDmgPopupCooldown = 0.34;
+    parent?.add(
+      FloatingTextComponent(
+        worldPos: position + Vector2(0, -68),
+        text: '-$shown',
+        color: const ui.Color(0xFFFB923C),
+        fontSize: 13.5,
+        duration: 0.55,
+      ),
+    );
+  }
+
+  @override
+  void applyFireChain({
+    required double durationSeconds,
+    required double damagePerSecond,
+    required double attackSpeedMultiplier,
+    required Vector2 anchorPos,
+  }) {
+    if (_dead || durationSeconds <= 0) return;
+    final wasChained = _fireChainTimer > 0.0;
+    _fireChainTimer = math.max(_fireChainTimer, durationSeconds);
+    _fireChainDps = math.max(_fireChainDps, damagePerSecond);
+    _fireChainAttackSpeedMult = math.min(
+      _fireChainAttackSpeedMult,
+      attackSpeedMultiplier.clamp(0.1, 1.0),
+    );
+    _fireChainAnchor = anchorPos.clone();
+    _burnVisualTimer = math.max(_burnVisualTimer, durationSeconds);
+    if (!wasChained) {
+      parent?.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2(0, -86),
+          text: 'CHAINED!',
+          color: const ui.Color(0xFFF97316),
+          fontSize: 13.0,
+          duration: 0.70,
+        ),
+      );
+    }
+  }
+
   void _die() {
     if (_dead) return;
     _dead = true;
@@ -255,8 +358,34 @@ class EnemyMonster extends CombatTarget {
     if (_hitFlashTimer > 0) {
       _hitFlashTimer = math.max(0.0, _hitFlashTimer - dt);
     }
+    if (_burnVisualTimer > 0) {
+      _burnVisualTimer = math.max(0.0, _burnVisualTimer - dt);
+    }
+    if (_fireDmgPopupCooldown > 0) {
+      _fireDmgPopupCooldown = math.max(0.0, _fireDmgPopupCooldown - dt);
+      if (_fireDmgPopupCooldown == 0.0 && _fireDmgPopupAccum >= 1.0) {
+        _flushFireDamagePopup();
+      }
+    }
 
-    if (_knockbackVelocity.length2 > 4.0) {
+    // Apply Fire Chain DoT & root timer
+    final bool rootedByChain = _fireChainTimer > 0.0;
+    final double attackDt = rootedByChain
+        ? dt * _fireChainAttackSpeedMult
+        : dt;
+    if (rootedByChain) {
+      final tickDt = math.min(dt, _fireChainTimer);
+      _fireChainTimer = math.max(0.0, _fireChainTimer - dt);
+      receiveContinuousDamage(_fireChainDps * tickDt, isFire: true);
+      if (_dead) return;
+      if (_fireChainTimer <= 0.0) {
+        _fireChainDps = 0.0;
+        _fireChainAttackSpeedMult = 1.0;
+        _fireChainAnchor = null;
+      }
+    }
+
+    if (!rootedByChain && _knockbackVelocity.length2 > 4.0) {
       final desired = Vector2(
         position.x + _knockbackVelocity.x * dt,
         position.y + _knockbackVelocity.y * dt,
@@ -273,7 +402,7 @@ class EnemyMonster extends CombatTarget {
       return;
     }
 
-    _animClock += dt;
+    _animClock += attackDt;
 
     final heroPos = heroPosGetter();
     final toHeroX = heroPos.x - position.x;
@@ -291,13 +420,13 @@ class EnemyMonster extends CombatTarget {
           _state = _MonsterState.windup;
           _stateTimer = _windupDuration;
           _attackAngle = math.atan2(toHeroY, toHeroX);
-        } else {
+        } else if (!rootedByChain) {
           _moveTowardHero(toHeroX, toHeroY, distToHero, dt);
         }
 
       case _MonsterState.windup:
         _attackAngle = math.atan2(toHeroY, toHeroX);
-        _stateTimer -= dt;
+        _stateTimer -= attackDt;
         if (_stateTimer <= 0) {
           _executeAttack(heroPos, distToHero);
           if (archetype == MonsterArchetype.melee) {
@@ -310,7 +439,7 @@ class EnemyMonster extends CombatTarget {
         }
 
       case _MonsterState.striking:
-        _stateTimer -= dt;
+        _stateTimer -= attackDt;
         if (_stateTimer <= 0) {
           _state = _MonsterState.cooldown;
           _stateTimer = math.max(
@@ -320,8 +449,9 @@ class EnemyMonster extends CombatTarget {
         }
 
       case _MonsterState.cooldown:
-        _stateTimer -= dt;
-        if (archetype == MonsterArchetype.ranged &&
+        _stateTimer -= attackDt;
+        if (!rootedByChain &&
+            archetype == MonsterArchetype.ranged &&
             distToHero < atkRange * 0.45) {
           final inv = distToHero > 0.01 ? 1.0 / distToHero : 0.0;
           final awayX = distToHero > 0.01 ? -toHeroX * inv : 1.0;
@@ -484,16 +614,36 @@ class EnemyMonster extends CombatTarget {
       spritePaint = _hitFlashSpritePaint;
     } else if (_stunTimer > 0) {
       spritePaint = _stunSpritePaint;
+    } else if (_burnVisualTimer > 0) {
+      spritePaint = _burnSpritePaint;
     } else if (_state == _MonsterState.windup) {
       spritePaint = _windupSpritePaint;
     } else {
       spritePaint = _baseSpritePaint;
     }
 
+    // Fire Chain tether & ground shackle under monster
+    if (_fireChainTimer > 0) {
+      _renderFireChainBindings(canvas);
+    }
+
     if (archetype == MonsterArchetype.melee) {
       _renderMeleeOgre(canvas, spritePaint);
     } else {
       _renderRangedWitch(canvas, spritePaint);
+    }
+
+    // Burning flame overlay on monster when taking fire DoT or chained
+    if (_burnVisualTimer > 0 && sprites.isLoaded) {
+      final fIdx = ((_animClock * 12.0).floor()) % 4;
+      final src = ui.Rect.fromLTWH(fIdx * 128.0, 0, 128, 128);
+      final flameSize = _fireChainTimer > 0 ? 52.0 : 38.0;
+      final dst = ui.Rect.fromCenter(
+        center: const ui.Offset(0, -26),
+        width: flameSize,
+        height: flameSize,
+      );
+      canvas.drawImageRect(sprites.fireFlameSheet, src, dst, _flameVfxPaint);
     }
 
     if (_stunTimer > 0) {
@@ -600,5 +750,56 @@ class EnemyMonster extends CombatTarget {
     );
     canvas.drawImageRect(sprites.witchSheet, src, dst, spritePaint);
     canvas.restore();
+  }
+
+  void _renderFireChainBindings(ui.Canvas canvas) {
+    final anchor = _fireChainAnchor;
+    if (anchor != null) {
+      final dx = anchor.x - position.x;
+      final dy = anchor.y - position.y;
+      final dist = math.sqrt(dx * dx + dy * dy);
+      if (dist > 4.0) {
+        final end = ui.Offset(dx, dy - 16.0);
+        const start = ui.Offset(0, -18.0);
+        canvas.drawLine(start, end, _fireChainGlowPaint);
+        // Segmented glowing chain links
+        final links = math.max(4, (dist / 14.0).round());
+        final nx = -dy / dist;
+        final ny = dx / dist;
+        for (var i = 0; i < links; i++) {
+          final t0 = i / links;
+          final t1 = (i + 0.65) / links;
+          final sway = math.sin(_animClock * 16.0 + i * 1.1) * 2.5;
+          final p0 = ui.Offset(
+            start.dx + (end.dx - start.dx) * t0 + nx * sway,
+            start.dy + (end.dy - start.dy) * t0 + ny * sway,
+          );
+          final p1 = ui.Offset(
+            start.dx + (end.dx - start.dx) * t1 + nx * sway,
+            start.dy + (end.dy - start.dy) * t1 + ny * sway,
+          );
+          canvas.drawLine(p0, p1, _fireChainLinkPaint);
+        }
+      }
+    }
+
+    // Fiery shackle ring around feet
+    final pulse = 1.0 + math.sin(_animClock * 14.0) * 0.08;
+    canvas.drawOval(
+      ui.Rect.fromCenter(
+        center: const ui.Offset(0, -2),
+        width: bodyRadius * 2.35 * pulse,
+        height: bodyRadius * 1.5 * pulse,
+      ),
+      _fireChainGlowPaint,
+    );
+    canvas.drawOval(
+      ui.Rect.fromCenter(
+        center: const ui.Offset(0, -2),
+        width: bodyRadius * 2.25 * pulse,
+        height: bodyRadius * 1.42 * pulse,
+      ),
+      _fireChainRingPaint,
+    );
   }
 }

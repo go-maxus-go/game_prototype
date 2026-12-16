@@ -24,4 +24,15 @@ abstract class CombatTarget extends PositionComponent {
     required Vector2 knockbackVector,
     required bool isSpecial,
   });
+
+  /// Applies continuous damage-over-time (e.g. Fire Shield, Chakram, Fire Chain, Fire Spirit).
+  void receiveContinuousDamage(double damage, {bool isFire = true}) {}
+
+  /// Applies Fire Chain root + attack speed slow + fire DoT.
+  void applyFireChain({
+    required double durationSeconds,
+    required double damagePerSecond,
+    required double attackSpeedMultiplier,
+    required Vector2 anchorPos,
+  }) {}
 }

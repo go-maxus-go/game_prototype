@@ -93,7 +93,7 @@ class _GameScreenState extends State<GameScreen> {
       _restoreGameFocus();
       return;
     }
-    // Keep TrainingConfigPanel synced with live hotkey toggles (e.g. O for Always Run)
+    // Keep TrainingConfigPanel synced with live hotkey toggles (e.g. R for Always Run)
     if (!identical(_config, _game.config)) {
       setState(() {
         _config = _game.config;

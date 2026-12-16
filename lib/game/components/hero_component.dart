@@ -9,6 +9,7 @@ import '../../combat/combat_controller.dart';
 import '../../combat/movement_controller.dart';
 import '../../config/game_config.dart';
 import '../sprite_bank.dart';
+import 'ability_components.dart';
 import 'damage_target.dart';
 import 'room_arena.dart';
 import 'vfx_components.dart';
@@ -27,6 +28,8 @@ class HeroComponent extends PositionComponent {
   }) : super(position: startPos.clone()) {
     maxHp = configGetter().hero.maxHp;
     hp = maxHp;
+    maxEnergy = configGetter().abilities.maxEnergy;
+    energy = maxEnergy;
     priority = position.y.round();
 
     combat.onEnterForwardSwing = _handleEnterForwardSwing;
@@ -47,6 +50,18 @@ class HeroComponent extends PositionComponent {
 
   late double maxHp;
   late double hp;
+  late double maxEnergy;
+  late double energy;
+
+  // Fire Shield (Ability U) state
+  double fireShieldRemaining = 0.0;
+  double fireShieldMax = 0.0;
+  double fireShieldDurationRemaining = 0.0;
+  double fireShieldDurationMax = 0.0;
+
+  bool get isFireShieldActive =>
+      fireShieldRemaining > 0.0 && fireShieldDurationRemaining > 0.0;
+  bool get isFullEnergy => energy >= maxEnergy - 0.01;
 
   double _invulnTimer = 0.0;
   double _hurtFlashTimer = 0.0;
@@ -123,6 +138,13 @@ class HeroComponent extends PositionComponent {
   static final ui.Paint _trailPaint = ui.Paint()
     ..strokeCap = ui.StrokeCap.round
     ..strokeWidth = 3.5;
+  static final ui.Paint _fireShieldAuraFillPaint = ui.Paint()
+    ..style = ui.PaintingStyle.fill;
+  static final ui.Paint _fireShieldAuraStrokePaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 2.0;
+  static final ui.Paint _fireShieldSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.low;
 
   final ui.Path _backChevronPath = ui.Path();
   final ui.Path _arrowPath = ui.Path();
@@ -137,6 +159,13 @@ class HeroComponent extends PositionComponent {
     if (wasFull || hp > maxHp) {
       hp = maxHp;
     }
+
+    final newMaxEnergy = configGetter().abilities.maxEnergy;
+    final wasFullEnergy = energy >= maxEnergy - 0.01;
+    maxEnergy = newMaxEnergy;
+    if (wasFullEnergy || energy > maxEnergy) {
+      energy = maxEnergy;
+    }
   }
 
   bool get isFullHp => hp >= maxHp - 0.01;
@@ -144,9 +173,88 @@ class HeroComponent extends PositionComponent {
   void restoreFullHp() {
     maxHp = configGetter().hero.maxHp;
     hp = maxHp;
+    maxEnergy = configGetter().abilities.maxEnergy;
+    energy = maxEnergy;
+    clearFireShield();
     _invulnTimer = 0.5;
     _hurtFlashTimer = 0.0;
     _healFlashTimer = 0.0;
+  }
+
+  /// Attempts to spend [cost] energy. Returns true if spent, false if insufficient.
+  bool trySpendEnergy(double cost) {
+    if (cost <= 0) return true;
+    if (energy + 1e-6 < cost) {
+      parent?.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2(0, -78),
+          text: 'LOW ENERGY',
+          color: const Color(0xFF38BDF8),
+          fontSize: 13.0,
+          duration: 0.65,
+        ),
+      );
+      return false;
+    }
+    energy = math.max(0.0, energy - cost);
+    return true;
+  }
+
+  /// Restores [amount] energy (clamped to [maxEnergy]).
+  double restoreEnergy(double amount, {bool showPopup = false}) {
+    if (amount <= 0) return 0.0;
+    final prev = energy;
+    energy = math.min(maxEnergy, energy + amount);
+    final gained = energy - prev;
+    if (showPopup && gained >= 0.5) {
+      parent?.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2(0, -90),
+          text: '+${gained.toStringAsFixed(0)} EN',
+          color: const Color(0xFF38BDF8),
+          fontSize: 13.0,
+          duration: 0.65,
+        ),
+      );
+    }
+    return gained;
+  }
+
+  /// Activates or refreshes Fire Shield (Ability U) to full barrier & duration.
+  void activateFireShield() {
+    final cfg = configGetter().abilities.fireShield;
+    final wasActive = isFireShieldActive;
+    fireShieldMax = cfg.absorbDamage;
+    fireShieldRemaining = cfg.absorbDamage;
+    fireShieldDurationMax = cfg.durationSeconds;
+    fireShieldDurationRemaining = cfg.durationSeconds;
+
+    final shieldRadius =
+        configGetter().sword.range * cfg.radiusSwordRangeMultiplier;
+    parent?.add(
+      FireBurstVfx(
+        origin: position.clone(),
+        radius: shieldRadius * 0.72,
+        sprites: sprites,
+        duration: 0.34,
+      ),
+    );
+    parent?.add(
+      FloatingTextComponent(
+        worldPos: position + Vector2(0, -88),
+        text: wasActive ? 'FIRE SHIELD REFRESHED!' : 'FIRE SHIELD!',
+        color: const Color(0xFFFB923C),
+        fontSize: 14.0,
+        duration: 0.75,
+      ),
+    );
+  }
+
+  void clearFireShield() {
+    fireShieldRemaining = 0.0;
+    fireShieldMax = 0.0;
+    fireShieldDurationRemaining = 0.0;
+    fireShieldDurationMax = 0.0;
   }
 
   /// Heals the hero by [amount] HP (capped at [maxHp]) and returns the actual HP restored.
@@ -178,14 +286,59 @@ class HeroComponent extends PositionComponent {
 
   void takeDamage(double amount) {
     if (amount <= 0 || _invulnTimer > 0) return;
-    hp = math.max(0.0, hp - amount);
+
+    var remainingDamage = amount;
+    if (isFireShieldActive) {
+      final absorbed = math.min(fireShieldRemaining, remainingDamage);
+      fireShieldRemaining = math.max(0.0, fireShieldRemaining - absorbed);
+      remainingDamage -= absorbed;
+
+      if (fireShieldRemaining <= 0.0) {
+        clearFireShield();
+        parent?.add(
+          FireBurstVfx(
+            origin: position.clone(),
+            radius: 75.0,
+            sprites: sprites,
+            duration: 0.36,
+            accentColor: const Color(0xFFEF4444),
+          ),
+        );
+        parent?.add(
+          FloatingTextComponent(
+            worldPos: position + Vector2(0, -90),
+            text: 'SHIELD BROKEN!',
+            color: const Color(0xFFF97316),
+            fontSize: 14.5,
+            duration: 0.85,
+          ),
+        );
+      } else {
+        parent?.add(
+          FloatingTextComponent(
+            worldPos: position + Vector2(0, -78),
+            text: 'SHIELD -${absorbed.toStringAsFixed(0)}',
+            color: const Color(0xFFFBBF24),
+            fontSize: 14.0,
+            duration: 0.65,
+          ),
+        );
+      }
+
+      if (remainingDamage <= 0.0) {
+        _invulnTimer = configGetter().hero.invulnerabilitySeconds;
+        return;
+      }
+    }
+
+    hp = math.max(0.0, hp - remainingDamage);
     _invulnTimer = configGetter().hero.invulnerabilitySeconds;
     _hurtFlashTimer = 0.18;
 
     parent?.add(
       FloatingTextComponent(
         worldPos: position + Vector2(0, -76),
-        text: '-${amount.toStringAsFixed(0)}',
+        text: '-${remainingDamage.toStringAsFixed(0)}',
         color: const Color(0xFFF87171),
         fontSize: 16.0,
       ),
@@ -384,7 +537,11 @@ class HeroComponent extends PositionComponent {
     return a;
   }
 
-  void stepHero(double dt, {required Direction8? heldWasd}) {
+  void stepHero(
+    double dt, {
+    required Direction8? heldWasd,
+    double? energyRegenOverridePerSecond,
+  }) {
     if (_invulnTimer > 0) {
       _invulnTimer = math.max(0.0, _invulnTimer - dt);
     }
@@ -393,6 +550,41 @@ class HeroComponent extends PositionComponent {
     }
     if (_healFlashTimer > 0) {
       _healFlashTimer = math.max(0.0, _healFlashTimer - dt);
+    }
+
+    final cfg = configGetter();
+    // Passive energy regeneration (+1/s normally, or +50/s inside Training Room Energy Circle)
+    final effectiveRegen = energyRegenOverridePerSecond != null
+        ? math.max(cfg.abilities.energyRegenPerSecond, energyRegenOverridePerSecond)
+        : cfg.abilities.energyRegenPerSecond;
+    if (energy < maxEnergy && effectiveRegen > 0) {
+      energy = math.min(maxEnergy, energy + effectiveRegen * dt);
+    }
+
+    // Active Fire Shield (U): tick duration + deal 30 DPS in sword attack radius
+    if (isFireShieldActive) {
+      final shieldCfg = cfg.abilities.fireShield;
+      final activeDt = math.min(dt, fireShieldDurationRemaining);
+      fireShieldDurationRemaining = math.max(
+        0.0,
+        fireShieldDurationRemaining - dt,
+      );
+      final shieldRadius =
+          cfg.sword.range * shieldCfg.radiusSwordRangeMultiplier;
+      if (shieldCfg.damagePerSecond > 0 && activeDt > 0) {
+        final tickDamage = shieldCfg.damagePerSecond * activeDt;
+        for (final target in targetsGetter()) {
+          if (!target.isTargetAlive) continue;
+          final hitRange = shieldRadius + target.bodyRadius;
+          if (position.distanceToSquared(target.position) <=
+              hitRange * hitRange) {
+            target.receiveContinuousDamage(tickDamage, isFire: true);
+          }
+        }
+      }
+      if (fireShieldDurationRemaining <= 0.0) {
+        clearFireShield();
+      }
     }
 
     // Movement controller owns locomotion facing across all 4 control modes.
@@ -535,6 +727,11 @@ class HeroComponent extends PositionComponent {
     // Ground directional movement/aim arrow (highlights turning arc & target heading)
     _renderMovementDirectionArrow(canvas, ringColor);
 
+    // Render Fire Shield ground burn zone behind hero when active
+    if (isFireShieldActive) {
+      _renderFireShieldBack(canvas);
+    }
+
     // Render live ground attack hitbox sector & dynamic weapon trail during attacks!
     if (combat.isAttacking && combat.activeSwing != null) {
       _renderAttackZoneAndWeaponArc(canvas, combat.activeSwing!);
@@ -578,6 +775,11 @@ class HeroComponent extends PositionComponent {
                     ? _comboWindowSpritePaint
                     : _baseSpritePaint));
     canvas.drawImageRect(sheetImg, src, _heroDstRect, spritePaint);
+
+    // Render blazing Fire Shield dome/ring around the hero
+    if (isFireShieldActive) {
+      _renderFireShieldFront(canvas);
+    }
 
     // Compact overhead combo badge when chaining combos!
     if (combat.comboCount > 0) {
@@ -773,5 +975,72 @@ class HeroComponent extends PositionComponent {
           .withValues(alpha: 0.85);
       canvas.drawLine(ui.Offset.zero, tip, _trailPaint);
     }
+  }
+
+  void _renderFireShieldBack(ui.Canvas canvas) {
+    final cfg = configGetter();
+    final radius =
+        cfg.sword.range * cfg.abilities.fireShield.radiusSwordRangeMultiplier;
+    final pulse = 0.5 + 0.5 * math.sin(_animTime * 8.0);
+    _fireShieldAuraFillPaint.color = const Color(
+      0xFFFF5500,
+    ).withValues(alpha: 0.07 + 0.04 * pulse);
+    canvas.drawCircle(ui.Offset.zero, radius, _fireShieldAuraFillPaint);
+
+    _fireShieldAuraStrokePaint
+      ..strokeWidth = 2.0
+      ..color = const Color(0xFFFF8C00).withValues(alpha: 0.42 + 0.22 * pulse);
+    canvas.drawCircle(ui.Offset.zero, radius, _fireShieldAuraStrokePaint);
+  }
+
+  void _renderFireShieldFront(ui.Canvas canvas) {
+    final shieldFrac = fireShieldMax > 0
+        ? (fireShieldRemaining / fireShieldMax).clamp(0.0, 1.0)
+        : 0.0;
+    final pulse = 1.0 + math.sin(_animTime * 9.0) * 0.045;
+
+    // Blazing fire ring sprite encircling the hero
+    if (sprites.isLoaded) {
+      final frame = ((_animTime * 11.0).floor()) % 5;
+      final src = ui.Rect.fromLTWH(frame * 192.0, 0, 192, 192);
+      final ringSize = 112.0 * pulse;
+      canvas.save();
+      canvas.translate(0, -24.0);
+      canvas.rotate(_animTime * 1.4);
+      _fireShieldSpritePaint.color = ui.Color.fromRGBO(
+        255,
+        255,
+        255,
+        0.58 + 0.34 * shieldFrac,
+      );
+      canvas.drawImageRect(
+        sprites.fireRingSheet,
+        src,
+        ui.Rect.fromCenter(
+          center: ui.Offset.zero,
+          width: ringSize,
+          height: ringSize,
+        ),
+        _fireShieldSpritePaint,
+      );
+      canvas.restore();
+    } else {
+      _fireShieldAuraStrokePaint
+        ..strokeWidth = 3.5
+        ..color = const Color(0xDDFF7A00);
+      canvas.drawCircle(const ui.Offset(0, -24.0), 46.0 * pulse, _fireShieldAuraStrokePaint);
+    }
+
+    // Subtle remaining barrier arc around hero chest
+    _fireShieldAuraStrokePaint
+      ..strokeWidth = 2.6
+      ..color = const Color(0xCCFDE047);
+    canvas.drawArc(
+      ui.Rect.fromCircle(center: const ui.Offset(0, -24.0), radius: 42.0),
+      -math.pi * 0.5,
+      math.pi * 2.0 * shieldFrac,
+      false,
+      _fireShieldAuraStrokePaint,
+    );
   }
 }

@@ -759,18 +759,24 @@ class TrainingRoomConfig {
     required this.height,
     required this.dummyHp,
     required this.dummyRegenDelaySeconds,
+    this.energyCircleRegenPerSecond = 50.0,
+    this.energyCircleRadius = 64.0,
   });
 
   final double width;
   final double height;
   final double dummyHp;
   final double dummyRegenDelaySeconds;
+  final double energyCircleRegenPerSecond;
+  final double energyCircleRadius;
 
   TrainingRoomConfig copyWith({
     double? width,
     double? height,
     double? dummyHp,
     double? dummyRegenDelaySeconds,
+    double? energyCircleRegenPerSecond,
+    double? energyCircleRadius,
   }) {
     return TrainingRoomConfig(
       width: _clampMin(width ?? this.width, 600.0),
@@ -779,6 +785,14 @@ class TrainingRoomConfig {
       dummyRegenDelaySeconds: _clampMin(
         dummyRegenDelaySeconds ?? this.dummyRegenDelaySeconds,
         0.2,
+      ),
+      energyCircleRegenPerSecond: _clampMin(
+        energyCircleRegenPerSecond ?? this.energyCircleRegenPerSecond,
+        0.0,
+      ),
+      energyCircleRadius: _clampMin(
+        energyCircleRadius ?? this.energyCircleRadius,
+        20.0,
       ),
     );
   }
@@ -797,6 +811,18 @@ class TrainingRoomConfig {
         'dummyRegenDelaySeconds',
         fallback.dummyRegenDelaySeconds,
         min: 0.2,
+      ),
+      energyCircleRegenPerSecond: _readDouble(
+        map,
+        'energyCircleRegenPerSecond',
+        fallback.energyCircleRegenPerSecond,
+        min: 0.0,
+      ),
+      energyCircleRadius: _readDouble(
+        map,
+        'energyCircleRadius',
+        fallback.energyCircleRadius,
+        min: 20.0,
       ),
     );
   }
@@ -1117,6 +1143,400 @@ class BattleRoomConfig {
   }
 }
 
+enum AbilitySlot {
+  fireShield('Fire Shield', 'U', 'Fire aura + 300 barrier'),
+  fireChakram('Fire Chakram', 'I', 'Boomerang ring • Press I to hover/return'),
+  fireChain('Fire Chain', 'O', 'Roots + slows enemies in fire chains'),
+  fireSpirit('Fire Spirit', 'P', 'Send spirit • Press P to teleport');
+
+  const AbilitySlot(this.label, this.keyLabel, this.summary);
+  final String label;
+  final String keyLabel;
+  final String summary;
+}
+
+class FireShieldConfig {
+  const FireShieldConfig({
+    this.energyCost = 20.0,
+    this.damagePerSecond = 30.0,
+    this.absorbDamage = 300.0,
+    this.durationSeconds = 20.0,
+    this.radiusSwordRangeMultiplier = 1.0,
+  });
+
+  final double energyCost;
+  final double damagePerSecond;
+  final double absorbDamage;
+  final double durationSeconds;
+  final double radiusSwordRangeMultiplier;
+
+  FireShieldConfig copyWith({
+    double? energyCost,
+    double? damagePerSecond,
+    double? absorbDamage,
+    double? durationSeconds,
+    double? radiusSwordRangeMultiplier,
+  }) {
+    return FireShieldConfig(
+      energyCost: _clampMin(energyCost ?? this.energyCost, 0.0),
+      damagePerSecond: _clampMin(damagePerSecond ?? this.damagePerSecond, 0.0),
+      absorbDamage: _clampMin(absorbDamage ?? this.absorbDamage, 1.0),
+      durationSeconds: _clampMin(durationSeconds ?? this.durationSeconds, 0.5),
+      radiusSwordRangeMultiplier:
+          (radiusSwordRangeMultiplier ?? this.radiusSwordRangeMultiplier)
+              .clamp(0.3, 3.0),
+    );
+  }
+
+  factory FireShieldConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    FireShieldConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return FireShieldConfig(
+      energyCost: _readDouble(map, 'energyCost', fallback.energyCost, min: 0.0),
+      damagePerSecond: _readDouble(
+        map,
+        'damagePerSecond',
+        fallback.damagePerSecond,
+        min: 0.0,
+      ),
+      absorbDamage: _readDouble(
+        map,
+        'absorbDamage',
+        fallback.absorbDamage,
+        min: 1.0,
+      ),
+      durationSeconds: _readDouble(
+        map,
+        'durationSeconds',
+        fallback.durationSeconds,
+        min: 0.5,
+      ),
+      radiusSwordRangeMultiplier: _readDouble(
+        map,
+        'radiusSwordRangeMultiplier',
+        fallback.radiusSwordRangeMultiplier,
+        min: 0.3,
+        max: 3.0,
+      ),
+    );
+  }
+}
+
+class FireChakramConfig {
+  const FireChakramConfig({
+    this.energyCost = 10.0,
+    this.damagePerSecond = 100.0,
+    this.speedRunMultiplier = 2.0,
+    this.maxDistanceScreenFraction = 1.0,
+    this.hoverDurationSeconds = 5.0,
+    this.radiusHeroMultiplier = 2.0,
+  });
+
+  final double energyCost;
+  final double damagePerSecond;
+  final double speedRunMultiplier;
+  final double maxDistanceScreenFraction;
+  final double hoverDurationSeconds;
+  final double radiusHeroMultiplier;
+
+  FireChakramConfig copyWith({
+    double? energyCost,
+    double? damagePerSecond,
+    double? speedRunMultiplier,
+    double? maxDistanceScreenFraction,
+    double? hoverDurationSeconds,
+    double? radiusHeroMultiplier,
+  }) {
+    return FireChakramConfig(
+      energyCost: _clampMin(energyCost ?? this.energyCost, 0.0),
+      damagePerSecond: _clampMin(damagePerSecond ?? this.damagePerSecond, 0.0),
+      speedRunMultiplier: (speedRunMultiplier ?? this.speedRunMultiplier)
+          .clamp(0.5, 5.0),
+      maxDistanceScreenFraction:
+          (maxDistanceScreenFraction ?? this.maxDistanceScreenFraction)
+              .clamp(0.2, 3.0),
+      hoverDurationSeconds:
+          _clampMin(hoverDurationSeconds ?? this.hoverDurationSeconds, 0.5),
+      radiusHeroMultiplier: (radiusHeroMultiplier ?? this.radiusHeroMultiplier)
+          .clamp(0.5, 5.0),
+    );
+  }
+
+  factory FireChakramConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    FireChakramConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return FireChakramConfig(
+      energyCost: _readDouble(map, 'energyCost', fallback.energyCost, min: 0.0),
+      damagePerSecond: _readDouble(
+        map,
+        'damagePerSecond',
+        fallback.damagePerSecond,
+        min: 0.0,
+      ),
+      speedRunMultiplier: _readDouble(
+        map,
+        'speedRunMultiplier',
+        fallback.speedRunMultiplier,
+        min: 0.5,
+        max: 5.0,
+      ),
+      maxDistanceScreenFraction: _readDouble(
+        map,
+        'maxDistanceScreenFraction',
+        fallback.maxDistanceScreenFraction,
+        min: 0.2,
+        max: 3.0,
+      ),
+      hoverDurationSeconds: _readDouble(
+        map,
+        'hoverDurationSeconds',
+        fallback.hoverDurationSeconds,
+        min: 0.5,
+      ),
+      radiusHeroMultiplier: _readDouble(
+        map,
+        'radiusHeroMultiplier',
+        fallback.radiusHeroMultiplier,
+        min: 0.5,
+        max: 5.0,
+      ),
+    );
+  }
+}
+
+class FireChainConfig {
+  const FireChainConfig({
+    this.energyCost = 25.0,
+    this.damagePerSecond = 100.0,
+    this.durationSeconds = 2.0,
+    this.attackSpeedSlowPercent = 50.0,
+    this.radiusSwordRangeMultiplier = 1.0,
+  });
+
+  final double energyCost;
+  final double damagePerSecond;
+  final double durationSeconds;
+  final double attackSpeedSlowPercent;
+  final double radiusSwordRangeMultiplier;
+
+  double get attackSpeedMultiplier =>
+      (1.0 - (attackSpeedSlowPercent / 100.0)).clamp(0.1, 1.0);
+
+  FireChainConfig copyWith({
+    double? energyCost,
+    double? damagePerSecond,
+    double? durationSeconds,
+    double? attackSpeedSlowPercent,
+    double? radiusSwordRangeMultiplier,
+  }) {
+    return FireChainConfig(
+      energyCost: _clampMin(energyCost ?? this.energyCost, 0.0),
+      damagePerSecond: _clampMin(damagePerSecond ?? this.damagePerSecond, 0.0),
+      durationSeconds: _clampMin(durationSeconds ?? this.durationSeconds, 0.2),
+      attackSpeedSlowPercent:
+          (attackSpeedSlowPercent ?? this.attackSpeedSlowPercent)
+              .clamp(0.0, 90.0),
+      radiusSwordRangeMultiplier:
+          (radiusSwordRangeMultiplier ?? this.radiusSwordRangeMultiplier)
+              .clamp(0.3, 3.0),
+    );
+  }
+
+  factory FireChainConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    FireChainConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return FireChainConfig(
+      energyCost: _readDouble(map, 'energyCost', fallback.energyCost, min: 0.0),
+      damagePerSecond: _readDouble(
+        map,
+        'damagePerSecond',
+        fallback.damagePerSecond,
+        min: 0.0,
+      ),
+      durationSeconds: _readDouble(
+        map,
+        'durationSeconds',
+        fallback.durationSeconds,
+        min: 0.2,
+      ),
+      attackSpeedSlowPercent: _readDouble(
+        map,
+        'attackSpeedSlowPercent',
+        fallback.attackSpeedSlowPercent,
+        min: 0.0,
+        max: 90.0,
+      ),
+      radiusSwordRangeMultiplier: _readDouble(
+        map,
+        'radiusSwordRangeMultiplier',
+        fallback.radiusSwordRangeMultiplier,
+        min: 0.3,
+        max: 3.0,
+      ),
+    );
+  }
+}
+
+class FireSpiritConfig {
+  const FireSpiritConfig({
+    this.energyCost = 15.0,
+    this.damagePerSecond = 50.0,
+    this.speedRunMultiplier = 1.0,
+    this.maxDistanceScreenFraction = 0.5,
+    this.radiusHeroMultiplier = 1.35,
+  });
+
+  final double energyCost;
+  final double damagePerSecond;
+  final double speedRunMultiplier;
+  final double maxDistanceScreenFraction;
+  final double radiusHeroMultiplier;
+
+  FireSpiritConfig copyWith({
+    double? energyCost,
+    double? damagePerSecond,
+    double? speedRunMultiplier,
+    double? maxDistanceScreenFraction,
+    double? radiusHeroMultiplier,
+  }) {
+    return FireSpiritConfig(
+      energyCost: _clampMin(energyCost ?? this.energyCost, 0.0),
+      damagePerSecond: _clampMin(damagePerSecond ?? this.damagePerSecond, 0.0),
+      speedRunMultiplier: (speedRunMultiplier ?? this.speedRunMultiplier)
+          .clamp(0.3, 4.0),
+      maxDistanceScreenFraction:
+          (maxDistanceScreenFraction ?? this.maxDistanceScreenFraction)
+              .clamp(0.15, 2.0),
+      radiusHeroMultiplier: (radiusHeroMultiplier ?? this.radiusHeroMultiplier)
+          .clamp(0.5, 4.0),
+    );
+  }
+
+  factory FireSpiritConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    FireSpiritConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return FireSpiritConfig(
+      energyCost: _readDouble(map, 'energyCost', fallback.energyCost, min: 0.0),
+      damagePerSecond: _readDouble(
+        map,
+        'damagePerSecond',
+        fallback.damagePerSecond,
+        min: 0.0,
+      ),
+      speedRunMultiplier: _readDouble(
+        map,
+        'speedRunMultiplier',
+        fallback.speedRunMultiplier,
+        min: 0.3,
+        max: 4.0,
+      ),
+      maxDistanceScreenFraction: _readDouble(
+        map,
+        'maxDistanceScreenFraction',
+        fallback.maxDistanceScreenFraction,
+        min: 0.15,
+        max: 2.0,
+      ),
+      radiusHeroMultiplier: _readDouble(
+        map,
+        'radiusHeroMultiplier',
+        fallback.radiusHeroMultiplier,
+        min: 0.5,
+        max: 4.0,
+      ),
+    );
+  }
+}
+
+class AbilitiesConfig {
+  const AbilitiesConfig({
+    this.maxEnergy = 100.0,
+    this.energyRegenPerSecond = 1.0,
+    this.energyOnKill = 5.0,
+    this.fireShield = const FireShieldConfig(),
+    this.fireChakram = const FireChakramConfig(),
+    this.fireChain = const FireChainConfig(),
+    this.fireSpirit = const FireSpiritConfig(),
+  });
+
+  final double maxEnergy;
+  final double energyRegenPerSecond;
+  final double energyOnKill;
+  final FireShieldConfig fireShield;
+  final FireChakramConfig fireChakram;
+  final FireChainConfig fireChain;
+  final FireSpiritConfig fireSpirit;
+
+  AbilitiesConfig copyWith({
+    double? maxEnergy,
+    double? energyRegenPerSecond,
+    double? energyOnKill,
+    FireShieldConfig? fireShield,
+    FireChakramConfig? fireChakram,
+    FireChainConfig? fireChain,
+    FireSpiritConfig? fireSpirit,
+  }) {
+    return AbilitiesConfig(
+      maxEnergy: _clampMin(maxEnergy ?? this.maxEnergy, 10.0),
+      energyRegenPerSecond: _clampMin(
+        energyRegenPerSecond ?? this.energyRegenPerSecond,
+        0.0,
+      ),
+      energyOnKill: _clampMin(energyOnKill ?? this.energyOnKill, 0.0),
+      fireShield: fireShield ?? this.fireShield,
+      fireChakram: fireChakram ?? this.fireChakram,
+      fireChain: fireChain ?? this.fireChain,
+      fireSpirit: fireSpirit ?? this.fireSpirit,
+    );
+  }
+
+  factory AbilitiesConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    AbilitiesConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return AbilitiesConfig(
+      maxEnergy: _readDouble(map, 'maxEnergy', fallback.maxEnergy, min: 10.0),
+      energyRegenPerSecond: _readDouble(
+        map,
+        'energyRegenPerSecond',
+        fallback.energyRegenPerSecond,
+        min: 0.0,
+      ),
+      energyOnKill: _readDouble(
+        map,
+        'energyOnKill',
+        fallback.energyOnKill,
+        min: 0.0,
+      ),
+      fireShield: FireShieldConfig.fromMap(
+        _asMap(map['fireShield']),
+        fallback.fireShield,
+      ),
+      fireChakram: FireChakramConfig.fromMap(
+        _asMap(map['fireChakram']),
+        fallback.fireChakram,
+      ),
+      fireChain: FireChainConfig.fromMap(
+        _asMap(map['fireChain']),
+        fallback.fireChain,
+      ),
+      fireSpirit: FireSpiritConfig.fromMap(
+        _asMap(map['fireSpirit']),
+        fallback.fireSpirit,
+      ),
+    );
+  }
+}
+
 class GameConfig {
   const GameConfig({
     required this.hero,
@@ -1126,6 +1546,7 @@ class GameConfig {
     required this.spear,
     required this.trainingRoom,
     required this.battleRoom,
+    this.abilities = const AbilitiesConfig(),
   });
 
   final HeroConfig hero;
@@ -1135,6 +1556,7 @@ class GameConfig {
   final WeaponConfig spear;
   final TrainingRoomConfig trainingRoom;
   final BattleRoomConfig battleRoom;
+  final AbilitiesConfig abilities;
 
   WeaponConfig weaponFor(WeaponType type) {
     switch (type) {
@@ -1166,6 +1588,7 @@ class GameConfig {
     WeaponConfig? spear,
     TrainingRoomConfig? trainingRoom,
     BattleRoomConfig? battleRoom,
+    AbilitiesConfig? abilities,
   }) {
     return GameConfig(
       hero: hero ?? this.hero,
@@ -1175,6 +1598,7 @@ class GameConfig {
       spear: spear ?? this.spear,
       trainingRoom: trainingRoom ?? this.trainingRoom,
       battleRoom: battleRoom ?? this.battleRoom,
+      abilities: abilities ?? this.abilities,
     );
   }
 
@@ -1480,6 +1904,10 @@ class GameConfig {
         _asMap(parsed['battleRoom']),
         base.battleRoom,
       ),
+      abilities: AbilitiesConfig.fromMap(
+        _asMap(parsed['abilities']),
+        base.abilities,
+      ),
     );
   }
 
@@ -1526,6 +1954,8 @@ trainingRoom:
   height: ${_fmt(trainingRoom.height)}
   dummyHp: ${_fmt(trainingRoom.dummyHp)}
   dummyRegenDelaySeconds: ${_fmt(trainingRoom.dummyRegenDelaySeconds)}
+  energyCircleRegenPerSecond: ${_fmt(trainingRoom.energyCircleRegenPerSecond)}
+  energyCircleRadius: ${_fmt(trainingRoom.energyCircleRadius)}
 
 battleRoom:
   cameraSizeMultiplier: ${_fmt(battleRoom.cameraSizeMultiplier)}
@@ -1553,6 +1983,36 @@ battleRoom:
     attackCooldownSeconds: ${_fmt(battleRoom.rangedMonster.attackCooldownSeconds)}
     projectileSpeed: ${_fmt(battleRoom.rangedMonster.projectileSpeed)}
     projectileRadius: ${_fmt(battleRoom.rangedMonster.projectileRadius)}
+
+abilities:
+  maxEnergy: ${_fmt(abilities.maxEnergy)}
+  energyRegenPerSecond: ${_fmt(abilities.energyRegenPerSecond)}
+  energyOnKill: ${_fmt(abilities.energyOnKill)}
+  fireShield:
+    energyCost: ${_fmt(abilities.fireShield.energyCost)}
+    damagePerSecond: ${_fmt(abilities.fireShield.damagePerSecond)}
+    absorbDamage: ${_fmt(abilities.fireShield.absorbDamage)}
+    durationSeconds: ${_fmt(abilities.fireShield.durationSeconds)}
+    radiusSwordRangeMultiplier: ${_fmt(abilities.fireShield.radiusSwordRangeMultiplier)}
+  fireChakram:
+    energyCost: ${_fmt(abilities.fireChakram.energyCost)}
+    damagePerSecond: ${_fmt(abilities.fireChakram.damagePerSecond)}
+    speedRunMultiplier: ${_fmt(abilities.fireChakram.speedRunMultiplier)}
+    maxDistanceScreenFraction: ${_fmt(abilities.fireChakram.maxDistanceScreenFraction)}
+    hoverDurationSeconds: ${_fmt(abilities.fireChakram.hoverDurationSeconds)}
+    radiusHeroMultiplier: ${_fmt(abilities.fireChakram.radiusHeroMultiplier)}
+  fireChain:
+    energyCost: ${_fmt(abilities.fireChain.energyCost)}
+    damagePerSecond: ${_fmt(abilities.fireChain.damagePerSecond)}
+    durationSeconds: ${_fmt(abilities.fireChain.durationSeconds)}
+    attackSpeedSlowPercent: ${_fmt(abilities.fireChain.attackSpeedSlowPercent)}
+    radiusSwordRangeMultiplier: ${_fmt(abilities.fireChain.radiusSwordRangeMultiplier)}
+  fireSpirit:
+    energyCost: ${_fmt(abilities.fireSpirit.energyCost)}
+    damagePerSecond: ${_fmt(abilities.fireSpirit.damagePerSecond)}
+    speedRunMultiplier: ${_fmt(abilities.fireSpirit.speedRunMultiplier)}
+    maxDistanceScreenFraction: ${_fmt(abilities.fireSpirit.maxDistanceScreenFraction)}
+    radiusHeroMultiplier: ${_fmt(abilities.fireSpirit.radiusHeroMultiplier)}
 ''';
   }
 }
