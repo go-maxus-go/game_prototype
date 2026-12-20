@@ -360,6 +360,253 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
         ),
         const SizedBox(height: 10),
         _sectionCard(
+          title: 'Quake 3 Virtual Camera & Sweet Spot (Space)',
+          accent: const Color(0xFF34D399),
+          children: [
+            _sliderRow(
+              label: 'Base Cruise Speed (× Run Speed)',
+              valueText:
+                  '${cfg.quakeSkate.baseSpeedRunMultiplier.toStringAsFixed(2)}x (${(cfg.hero.runSpeed * cfg.quakeSkate.baseSpeedRunMultiplier).round()} px/s)',
+              value: cfg.quakeSkate.baseSpeedRunMultiplier.clamp(0.8, 3.0),
+              min: 0.8,
+              max: 3.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(
+                    baseSpeedRunMultiplier: v,
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Sweet-Spot Acceleration (Uncapped)',
+              valueText: cfg.quakeSkate.strafeAcceleration.toStringAsFixed(2),
+              value: cfg.quakeSkate.strafeAcceleration.clamp(0.15, 3.0),
+              min: 0.15,
+              max: 3.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(strafeAcceleration: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Sweet-Spot Band Width (Green Arc)',
+              valueText:
+                  '${(cfg.quakeSkate.sweetSpotWidthFactor * 100).round()}%',
+              value: cfg.quakeSkate.sweetSpotWidthFactor.clamp(0.20, 0.90),
+              min: 0.20,
+              max: 0.90,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(sweetSpotWidthFactor: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Min Dead Zone Angle (at Base Speed)',
+              valueText: '${cfg.quakeSkate.minDeadZoneDegrees.round()}°',
+              value: cfg.quakeSkate.minDeadZoneDegrees.clamp(8.0, 40.0),
+              min: 8.0,
+              max: 40.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(
+                    minDeadZoneDegrees: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Diagonal Push Camera Speed (e.g. W+A/D)',
+              valueText:
+                  '${cfg.quakeSkate.waCameraTurnRateDegreesPerSecond.round()}°/s',
+              value: cfg.quakeSkate.waCameraTurnRateDegreesPerSecond.clamp(
+                45.0,
+                300.0,
+              ),
+              min: 45.0,
+              max: 300.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(
+                    waCameraTurnRateDegreesPerSecond: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Sideways Push Camera Speed (e.g. A/D)',
+              valueText:
+                  '${cfg.quakeSkate.adCameraTurnRateDegreesPerSecond.round()}°/s',
+              value: cfg.quakeSkate.adCameraTurnRateDegreesPerSecond.clamp(
+                60.0,
+                420.0,
+              ),
+              min: 60.0,
+              max: 420.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(
+                    adCameraTurnRateDegreesPerSecond: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Forward Key Recenter Speed (e.g. A+W)',
+              valueText:
+                  '${cfg.quakeSkate.wCameraRecenterRateDegreesPerSecond.round()}°/s',
+              value: cfg.quakeSkate.wCameraRecenterRateDegreesPerSecond.clamp(
+                25.0,
+                260.0,
+              ),
+              min: 25.0,
+              max: 260.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(
+                    wCameraRecenterRateDegreesPerSecond: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Velocity Turn Rate (Harder at High Speed)',
+              valueText:
+                  '${cfg.quakeSkate.baseTurnRateDegreesPerSecond.round()}°/s',
+              value: cfg.quakeSkate.baseTurnRateDegreesPerSecond.clamp(
+                50.0,
+                340.0,
+              ),
+              min: 50.0,
+              max: 340.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(
+                    baseTurnRateDegreesPerSecond: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Over-Turn Residual Accel (Orange Zone)',
+              valueText:
+                  '${(cfg.quakeSkate.overturnAccelFactor * 100).round()}%',
+              value: cfg.quakeSkate.overturnAccelFactor.clamp(0.0, 0.80),
+              min: 0.0,
+              max: 0.80,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(overturnAccelFactor: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Coast Friction (No Keys Held)',
+              valueText:
+                  '${cfg.quakeSkate.coastFrictionPerSecond.toStringAsFixed(2)}/s',
+              value: cfg.quakeSkate.coastFrictionPerSecond.clamp(0.0, 2.5),
+              min: 0.0,
+              max: 2.5,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(
+                    coastFrictionPerSecond: v,
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Opposite-Direction Brake Deceleration',
+              valueText: '${cfg.quakeSkate.brakeDeceleration.round()} px/s²',
+              value: cfg.quakeSkate.brakeDeceleration.clamp(250.0, 2200.0),
+              min: 250.0,
+              max: 2200.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(
+                    brakeDeceleration: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _checkboxRow(
+              label: 'Green Grass Friction (Race Track)',
+              description: cfg.quakeSkate.offTrackFrictionEnabled
+                  ? 'Checked: Skating off-track onto green grass slows you down'
+                  : 'Unchecked: Green grass friction disabled (full speed off-track)',
+              value: cfg.quakeSkate.offTrackFrictionEnabled,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(
+                    offTrackFrictionEnabled: v,
+                  ),
+                ),
+              ),
+            ),
+            if (cfg.quakeSkate.offTrackFrictionEnabled)
+              _sliderRow(
+                label: 'Off-Track Grass Drag (Race Track)',
+                valueText:
+                    '${cfg.quakeSkate.offTrackDragPerSecond.toStringAsFixed(1)}/s',
+                value: cfg.quakeSkate.offTrackDragPerSecond.clamp(0.0, 6.0),
+                min: 0.0,
+                max: 6.0,
+                onChanged: (v) => _emitSliderConfig(
+                  cfg.copyWith(
+                    quakeSkate: cfg.quakeSkate.copyWith(offTrackDragPerSecond: v),
+                  ),
+                ),
+              ),
+            Row(
+              children: [
+                for (final layout in RaceTrackLayout.values)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: ChoiceChip(
+                        label: Text(layout.label),
+                        selected: cfg.raceTrack.layout == layout,
+                        selectedColor: const Color(0xFF047857),
+                        backgroundColor: const Color(0xFF1E293B),
+                        labelStyle: TextStyle(
+                          color: cfg.raceTrack.layout == layout
+                              ? Colors.white
+                              : const Color(0xFFCBD5E1),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 11.0,
+                        ),
+                        onSelected: (_) => _emitSliderConfig(
+                          cfg.copyWith(
+                            raceTrack: cfg.raceTrack.copyWith(layout: layout),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            _sliderRow(
+              label: 'Race Track Road Half-Width',
+              valueText:
+                  '${cfg.raceTrack.trackHalfWidth.round()} px (${(cfg.raceTrack.trackHalfWidth * 2).round()} px wide)',
+              value: cfg.raceTrack.trackHalfWidth.clamp(75.0, 240.0),
+              min: 75.0,
+              max: 240.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  raceTrack: cfg.raceTrack.copyWith(
+                    trackHalfWidth: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _sectionCard(
           title: 'Energy & Fire Abilities (U / I / O / P)',
           accent: const Color(0xFFF97316),
           children: [

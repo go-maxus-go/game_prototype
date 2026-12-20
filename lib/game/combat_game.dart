@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 
 import '../combat/combat_controller.dart';
 import '../combat/movement_controller.dart';
+import '../combat/quake_skate_controller.dart';
 import '../config/game_config.dart';
 import 'components/ability_components.dart';
 import 'components/damage_target.dart';
@@ -20,6 +21,7 @@ import 'components/health_pack.dart';
 import 'components/hero_component.dart';
 import 'components/portal_component.dart';
 import 'components/projectile_component.dart';
+import 'components/race_track_component.dart';
 import 'components/room_arena.dart';
 import 'components/vfx_components.dart';
 import 'sprite_bank.dart';
@@ -49,6 +51,13 @@ class HudSnapshot {
     required this.movementMode,
     required this.alwaysRun,
     required this.movementState,
+    required this.quakeSkateMode,
+    required this.skateZone,
+    required this.currentSpeedPxPerSec,
+    required this.peakSpeedPxPerSec,
+    required this.speedRunMultiplier,
+    required this.isOnRaceTrack,
+    required this.raceTrackLayout,
     required this.cameraZoom,
     required this.activeWeapon,
     required this.pendingWeapon,
@@ -112,6 +121,13 @@ class HudSnapshot {
   bool get hasRedEnergy => activeAbilitySet == AbilitySetType.sonic;
   final bool alwaysRun;
   final MovementState movementState;
+  final bool quakeSkateMode;
+  final SkateZone skateZone;
+  final double currentSpeedPxPerSec;
+  final double peakSpeedPxPerSec;
+  final double speedRunMultiplier;
+  final bool isOnRaceTrack;
+  final RaceTrackLayout raceTrackLayout;
   final double cameraZoom;
   final WeaponType activeWeapon;
   final WeaponType? pendingWeapon;
@@ -176,9 +192,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
   RoomType currentRoom = RoomType.training;
   RoomArena? _arena;
-  PortalComponent? _portal;
+  final List<PortalComponent> _portals = [];
   DummyMonster? _dummy;
   EnergyCircleComponent? _energyCircle;
+  RaceTrackComponent? _raceTrack;
   final List<EnemyMonster> _monsters = [];
   final List<HealthPackComponent> _healthPacks = [];
   final List<Component> _roomProps = [];
@@ -190,6 +207,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   List<FireChakramComponent> get activeChakrams => List.unmodifiable(_chakrams);
   FireSpiritComponent? get activeFireSpirit => _fireSpirit;
   EnergyCircleComponent? get energyCircle => _energyCircle;
+  RaceTrackComponent? get raceTrack => _raceTrack;
 
   final math.Random _rng = math.Random();
 
@@ -357,6 +375,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     final prevTrainingH = _config.trainingRoom.height;
     final prevCircleRadius = _config.trainingRoom.energyCircleRadius;
     final prevCircleRegen = _config.trainingRoom.energyCircleRegenPerSecond;
+    final prevRaceLayout = _config.raceTrack.layout;
+    final prevRaceW = _config.raceTrack.width;
+    final prevRaceH = _config.raceTrack.height;
+    final prevRaceVertLen = _config.raceTrack.verticalTrackLength;
+    final prevRaceHalfW = _config.raceTrack.trackHalfWidth;
     final prevBattleMult = _config.battleRoom.cameraSizeMultiplier;
 
     _config = updated;
@@ -381,6 +404,18 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
                   .abs() >
               0.1) {
         _loadRoom(RoomType.training, preserveHeroFraction: true);
+      }
+    } else if (currentRoom == RoomType.raceTrack) {
+      if (prevRaceLayout != updated.raceTrack.layout ||
+          (prevRaceW - updated.raceTrack.width).abs() > 1.0 ||
+          (prevRaceH - updated.raceTrack.height).abs() > 1.0 ||
+          (prevRaceVertLen - updated.raceTrack.verticalTrackLength).abs() >
+              1.0 ||
+          (prevRaceHalfW - updated.raceTrack.trackHalfWidth).abs() > 0.5) {
+        _loadRoom(
+          RoomType.raceTrack,
+          preserveHeroFraction: prevRaceLayout == updated.raceTrack.layout,
+        );
       }
     } else if ((prevBattleMult - updated.battleRoom.cameraSizeMultiplier)
             .abs() >
@@ -424,12 +459,16 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   void _clearCurrentRoomEntities() {
     _arena?.removeFromParent();
     _arena = null;
-    _portal?.removeFromParent();
-    _portal = null;
+    for (final p in _portals) {
+      p.removeFromParent();
+    }
+    _portals.clear();
     _dummy?.removeFromParent();
     _dummy = null;
     _energyCircle?.removeFromParent();
     _energyCircle = null;
+    _raceTrack?.removeFromParent();
+    _raceTrack = null;
 
     for (final m in _monsters) {
       m.removeFromParent();
@@ -483,6 +522,8 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     combat.resetAll();
     movement.reset();
     hero.restoreFullHp();
+    hero.quakeSkate.reset();
+    hero.quakeSkate.peakSpeed = 0.0;
 
     if (target == RoomType.training) {
       final w = _config.trainingRoom.width;
@@ -560,14 +601,23 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       _dummy = dummy;
       world.add(dummy);
 
-      final portal = PortalComponent(
+      final battlePortal = PortalComponent(
         worldPos: Vector2(w * 0.20, h * 0.50),
         destination: RoomType.battle,
         sprites: sprites,
         visibleRectGetter: () => _visibleWorldRect,
       );
-      _portal = portal;
-      world.add(portal);
+      _portals.add(battlePortal);
+      world.add(battlePortal);
+
+      final racePortal = PortalComponent(
+        worldPos: Vector2(w * 0.20, h * 0.72),
+        destination: RoomType.raceTrack,
+        sprites: sprites,
+        visibleRectGetter: () => _visibleWorldRect,
+      );
+      _portals.add(racePortal);
+      world.add(racePortal);
 
       final circle = EnergyCircleComponent(
         worldPos: Vector2(w * 0.44, h * 0.68),
@@ -593,6 +643,85 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         combat.facing = Direction8.east;
       }
       movement.facing = combat.facing;
+    } else if (target == RoomType.raceTrack) {
+      final layout = _config.raceTrack.layout;
+      final isVertical = layout == RaceTrackLayout.vertical20k;
+      final w = isVertical ? 2200.0 : _config.raceTrack.width;
+      final h = isVertical
+          ? (_config.raceTrack.verticalTrackLength + 800.0)
+          : _config.raceTrack.height;
+
+      final arena = RoomArena(
+        roomType: RoomType.raceTrack,
+        arenaWidth: w,
+        arenaHeight: h,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => _visibleWorldRect,
+      );
+      _arena = arena;
+      world.add(arena);
+
+      final track = RaceTrackComponent(
+        arenaWidth: w,
+        arenaHeight: h,
+        trackHalfWidth: _config.raceTrack.trackHalfWidth,
+        visibleRectGetter: () => _visibleWorldRect,
+        layout: layout,
+      );
+      _raceTrack = track;
+      world.add(track);
+
+      // Return portal sits safely off-track near the start line (and finish line on 20k straight!)
+      if (isVertical) {
+        final startReturnPortal = PortalComponent(
+          worldPos: Vector2(w * 0.5 - _config.raceTrack.trackHalfWidth - 150.0, h - 400.0),
+          destination: RoomType.training,
+          sprites: sprites,
+          visibleRectGetter: () => _visibleWorldRect,
+        );
+        final finishReturnPortal = PortalComponent(
+          worldPos: Vector2(w * 0.5 - _config.raceTrack.trackHalfWidth - 150.0, 400.0),
+          destination: RoomType.training,
+          sprites: sprites,
+          visibleRectGetter: () => _visibleWorldRect,
+        );
+        _portals.addAll([startReturnPortal, finishReturnPortal]);
+        world.add(startReturnPortal);
+        world.add(finishReturnPortal);
+      } else {
+        final returnPortal = PortalComponent(
+          worldPos: Vector2(w * 0.32, h * 0.66),
+          destination: RoomType.training,
+          sprites: sprites,
+          visibleRectGetter: () => _visibleWorldRect,
+        );
+        _portals.add(returnPortal);
+        world.add(returnPortal);
+      }
+
+      if (oldRel != null) {
+        hero.position.setFrom(
+          arena.resolveMovement(
+            Vector2(oldRel.x * w, oldRel.y * h),
+            hero.hitboxRadius,
+          ),
+        );
+      } else {
+        final startDir = isVertical ? Direction8.north : Direction8.east;
+        hero.position.setFrom(track.startLinePosition);
+        combat.facing = startDir;
+        movement.facing = startDir;
+        hero.quakeSkate.reset(facingAngleRadians: track.startHeadingRadians);
+      }
+      // Enable Roller-Blade / Quake 3 mode by default on the Race Track (Space toggles anytime!)
+      hero.setQuakeSkateMode(true, showPopup: false);
+      _showBanner(
+        isVertical
+            ? '20k Vertical Track — Hold W, then sweep needle into the GREEN sweet spot (W+A/D, A/D, or feather A+W)!'
+            : 'Technical Circuit — Keep the gold Virtual Camera needle inside the GREEN sweet-spot arc to accelerate!',
+        4.2,
+      );
     } else {
       // Battle Room: 3x camera size!
       final camW = size.x > 200 ? size.x : 1200.0;
@@ -668,7 +797,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         sprites: sprites,
         visibleRectGetter: () => _visibleWorldRect,
       );
-      _portal = portal;
+      _portals.add(portal);
       world.add(portal);
 
       hero.position.setValues(w * 0.50, h * 0.23);
@@ -936,6 +1065,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       }
       if (phys == PhysicalKeyboardKey.keyP || log == LogicalKeyboardKey.keyP) {
         useAbilitySlot(AbilitySlot.fireSpirit);
+        return KeyEventResult.handled;
+      }
+      if (phys == PhysicalKeyboardKey.space ||
+          log == LogicalKeyboardKey.space) {
+        toggleQuakeSkateMode();
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyR || log == LogicalKeyboardKey.keyR) {
@@ -1377,6 +1511,50 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     return true;
   }
 
+  /// Toggles Quake 3 / Roller-Blade movement on/off (bound to Space and HUD toggle).
+  void toggleQuakeSkateMode() {
+    if (!isReady) return;
+    hero.setQuakeSkateMode(!hero.quakeSkateMode);
+    _pushHud(force: true);
+  }
+
+  /// Resets the speedometer peak speed readout.
+  void resetPeakSpeed() {
+    if (!isReady) return;
+    hero.quakeSkate.resetPeakSpeed();
+    _pushHud(force: true);
+  }
+
+  /// Switches between 20k Vertical Straight and Technical Circuit on the Race Track.
+  void switchRaceTrackLayout(RaceTrackLayout layout) {
+    if (_config.raceTrack.layout == layout) return;
+    _config = _config.copyWith(
+      raceTrack: _config.raceTrack.copyWith(layout: layout),
+    );
+    if (isReady && currentRoom == RoomType.raceTrack) {
+      _loadRoom(RoomType.raceTrack, preserveHeroFraction: false);
+      _pushHud(force: true);
+    } else {
+      _pushHud(force: true);
+    }
+  }
+
+  /// Resets the hero cleanly back to the Race Track start line with zero speed.
+  void resetHeroToTrackStart() {
+    if (!isReady || _raceTrack == null) return;
+    final track = _raceTrack!;
+    final startDir = _config.raceTrack.layout == RaceTrackLayout.vertical20k
+        ? Direction8.north
+        : Direction8.east;
+    hero.position.setFrom(track.startLinePosition);
+    combat.facing = startDir;
+    movement.facing = startDir;
+    hero.quakeSkate.reset(facingAngleRadians: track.startHeadingRadians);
+    hero.quakeSkate.peakSpeed = 0.0;
+    _syncCameraAndVisibleRect();
+    _pushHud(force: true);
+  }
+
   /// Toggles Always Run on/off (bound to hotkey R and HUD/config toggle).
   void toggleAlwaysRun() {
     final next = !_config.hero.alwaysRun;
@@ -1424,24 +1602,31 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       circle.isHeroInside = inEnergyCircle;
     }
 
+    final track = _raceTrack;
+    final bool isOffTrack =
+        track != null && !track.isOnTrack(hero.position);
+
     hero.stepHero(
       safeDt,
       heldWasd: _currentHeldWasd,
+      heldWasdMask: _currentHeldWasdMask,
       energyRegenOverridePerSecond: inEnergyCircle
           ? circle.regenPerSecond
           : null,
       holdSonicU: _isHoldingU && hero.activeAbilitySet == AbilitySetType.sonic,
+      isOffTrack: isOffTrack,
     );
 
     // Keep hero dead-center on camera every single frame (Diablo 2 style)
     _syncCameraAndVisibleRect();
 
     // Portal collision check
-    final portal = _portal;
-    if (portal != null && portal.canTrigger(hero.position)) {
-      _loadRoom(portal.destination);
-      _pushHud(force: true);
-      return;
+    for (final portal in _portals) {
+      if (portal.canTrigger(hero.position)) {
+        _loadRoom(portal.destination);
+        _pushHud(force: true);
+        return;
+      }
     }
 
     // Battle room spawner
@@ -1467,6 +1652,8 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     final stateHash = _computeHudStateHash();
     final hasContinuousTelemetry =
         currentRoom == RoomType.battle ||
+        currentRoom == RoomType.raceTrack ||
+        hero.quakeSkateMode ||
         hero.energy < hero.maxEnergy ||
         hero.redEnergy > 0.0 ||
         hero.isFireShieldActive ||
@@ -1503,6 +1690,12 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       _config.hero.movementMode,
       _config.hero.alwaysRun,
       movement.state,
+      hero.quakeSkateMode,
+      hero.quakeSkate.currentZone,
+      hero.currentMoveSpeed.round(),
+      hero.quakeSkate.peakSpeed.round(),
+      _raceTrack == null || _raceTrack!.isOnTrack(hero.position),
+      _config.raceTrack.layout,
       (_cameraZoom * 100).round(),
       combat.activeWeapon,
       combat.pendingWeapon,
@@ -1561,6 +1754,13 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         movementMode: _config.hero.movementMode,
         alwaysRun: _config.hero.alwaysRun,
         movementState: MovementState.idle,
+        quakeSkateMode: false,
+        skateZone: SkateZone.idle,
+        currentSpeedPxPerSec: 0,
+        peakSpeedPxPerSec: 0,
+        speedRunMultiplier: 0,
+        isOnRaceTrack: true,
+        raceTrackLayout: _config.raceTrack.layout,
         cameraZoom: _cameraZoom,
         activeWeapon: WeaponType.sword,
         pendingWeapon: null,
@@ -1632,6 +1832,15 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       movementMode: _config.hero.movementMode,
       alwaysRun: _config.hero.alwaysRun,
       movementState: movement.state,
+      quakeSkateMode: hero.quakeSkateMode,
+      skateZone: hero.quakeSkate.currentZone,
+      currentSpeedPxPerSec: hero.currentMoveSpeed,
+      peakSpeedPxPerSec: hero.quakeSkate.peakSpeed,
+      speedRunMultiplier:
+          hero.currentMoveSpeed / math.max(1.0, _config.hero.runSpeed),
+      isOnRaceTrack:
+          _raceTrack == null || _raceTrack!.isOnTrack(hero.position),
+      raceTrackLayout: _config.raceTrack.layout,
       cameraZoom: _cameraZoom,
       activeWeapon: combat.activeWeapon,
       pendingWeapon: combat.pendingWeapon,

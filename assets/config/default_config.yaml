@@ -23,6 +23,42 @@ hero:
   hitboxRadius: 20.0
   invulnerabilitySeconds: 0.35
 
+quakeSkate:
+  # Toggle Roller-Blade / Quake 3 Virtual Camera movement live with Space key
+  baseSpeedRunMultiplier: 1.5
+  baseAcceleration: 5.5
+  # Peak uncapped Quake 3 acceleration inside the green Sweet Spot (scales by baseSpeed / speed)
+  strafeAcceleration: 0.90
+  # Residual acceleration in the outer Over-Turn zone past the Sweet Spot (never slows you down)
+  overturnAccelFactor: 0.25
+  # Minimum dead zone half-angle at base speed (grows automatically toward 90° as speed rises)
+  minDeadZoneDegrees: 18.0
+  # Fraction of (90° - minAngle) covered by the green Sweet Spot (shrinks naturally with speed)
+  sweetSpotWidthFactor: 0.62
+  # Virtual Camera needle rotation speeds:
+  waCameraTurnRateDegreesPerSecond: 135.0
+  adCameraTurnRateDegreesPerSecond: 225.0
+  wCameraRecenterRateDegreesPerSecond: 95.0
+  maxCameraOffsetDegrees: 92.0
+  # Actual velocity turn rate at base speed (scales down inversely with speed: harder to turn fast!)
+  baseTurnRateDegreesPerSecond: 155.0
+  # Gentle coasting friction when no WASD key is held (0 drag while skating -> uncapped speed!)
+  coastFrictionPerSecond: 0.45
+  # Braking deceleration when pressing S
+  brakeDeceleration: 950.0
+  # Rough grass/gravel drag when off-track in Race Track room
+  offTrackFrictionEnabled: true
+  offTrackDragPerSecond: 2.8
+  offTrackMaxSpeedRunMultiplier: 0.65
+
+raceTrack:
+  # Track layout: vertical20k (20,000px vertical W + A/D straight) | circuit (technical loop)
+  layout: vertical20k
+  width: 4200.0
+  height: 2800.0
+  verticalTrackLength: 20000.0
+  trackHalfWidth: 135.0
+
 combo:
   # Multiplicative speed increase per combo hit:
   # duration = baseDuration / (1 + speedIncreasePercent / 100)^comboCount

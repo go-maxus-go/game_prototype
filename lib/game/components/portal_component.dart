@@ -16,12 +16,13 @@ class PortalComponent extends PositionComponent {
     this.activationRadius = 42.0,
   }) : super(position: worldPos.clone(), priority: -1000) {
     final isToBattle = destination == RoomType.battle;
+    final isToRace = destination == RoomType.raceTrack;
     final primaryColor = isToBattle
         ? const Color(0xFFEF4444)
-        : const Color(0xFF38BDF8);
+        : (isToRace ? const Color(0xFF10B981) : const Color(0xFF38BDF8));
     final secondaryColor = isToBattle
         ? const Color(0xFFF97316)
-        : const Color(0xFF818CF8);
+        : (isToRace ? const Color(0xFF22D3EE) : const Color(0xFF818CF8));
 
     _glowPaint = ui.Paint()
       ..shader = ui.Gradient.radial(
@@ -35,12 +36,20 @@ class PortalComponent extends PositionComponent {
         const [0.0, 0.55, 1.0],
       );
 
-    final label = isToBattle ? 'PORTAL → BATTLE PIT' : 'PORTAL → TRAINING ROOM';
+    final label = switch (destination) {
+      RoomType.battle => 'PORTAL → BATTLE PIT',
+      RoomType.raceTrack => 'PORTAL → RACE TRACK',
+      RoomType.training => 'PORTAL → TRAINING ROOM',
+    };
     _labelPainter = TextPainter(
       text: TextSpan(
         text: label,
         style: TextStyle(
-          color: isToBattle ? const Color(0xFFFECACA) : const Color(0xFFBAE6FD),
+          color: isToBattle
+              ? const Color(0xFFFECACA)
+              : (isToRace
+                    ? const Color(0xFFA7F3D0)
+                    : const Color(0xFFBAE6FD)),
           fontSize: 12.0,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.7,

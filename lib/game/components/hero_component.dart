@@ -7,6 +7,7 @@ import 'package:flutter/painting.dart';
 import '../../audio/combat_audio.dart';
 import '../../combat/combat_controller.dart';
 import '../../combat/movement_controller.dart';
+import '../../combat/quake_skate_controller.dart';
 import '../../config/game_config.dart';
 import '../sprite_bank.dart';
 import 'ability_components.dart';
@@ -32,6 +33,7 @@ class HeroComponent extends PositionComponent {
     energy = maxEnergy;
     maxRedEnergy = configGetter().abilities.sonicSet.maxRedEnergy;
     redEnergy = 0.0;
+    quakeSkate = QuakeSkateController(config: configGetter());
     priority = position.y.round();
 
     combat.onEnterForwardSwing = _handleEnterForwardSwing;
@@ -73,6 +75,9 @@ class HeroComponent extends PositionComponent {
   bool get isFullEnergy => energy >= maxEnergy - 0.01;
 
   // F2 Sonic Redline abilities state
+  late final QuakeSkateController quakeSkate;
+  bool quakeSkateMode = false;
+
   double _sonicDashRemainingDist = 0.0;
   double _sonicAngleRadians = 0.0;
   bool _isSonicRunning = false;
@@ -200,6 +205,16 @@ class HeroComponent extends PositionComponent {
     ..strokeWidth = 2.6;
   static final ui.Paint _sonicAuraFillPaint = ui.Paint()
     ..style = ui.PaintingStyle.fill;
+  static final ui.Paint _cgazArcPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeCap = ui.StrokeCap.butt;
+  static final ui.Paint _cgazNeedlePaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeCap = ui.StrokeCap.round
+    ..strokeWidth = 3.0;
+  static final ui.Paint _cgazTipFillPaint = ui.Paint()
+    ..style = ui.PaintingStyle.fill;
+  static const ui.Rect _cgazArcRect = ui.Rect.fromLTRB(-56.0, -56.0, 56.0, 56.0);
 
   final ui.Path _backChevronPath = ui.Path();
   final ui.Path _arrowPath = ui.Path();
@@ -227,7 +242,60 @@ class HeroComponent extends PositionComponent {
     if (redEnergy > maxRedEnergy) {
       redEnergy = maxRedEnergy;
     }
+    quakeSkate.updateConfig(configGetter());
     _syncOverchargeSpeedMultipliers();
+  }
+
+  /// Toggles Quake 3 / Roller-Blade skating movement on or off (Space key),
+  /// preserving momentum smoothly when switching.
+  void setQuakeSkateMode(bool enabled, {bool showPopup = true}) {
+    if (quakeSkateMode == enabled) return;
+    quakeSkateMode = enabled;
+    if (enabled) {
+      quakeSkate.seedFromVelocity(
+        movement.currentVelocity,
+        fallbackHeading: movement.facingAngleRadians,
+      );
+      movement.cancelDashAndRun();
+    } else {
+      movement.setFacingAngle(quakeSkate.headingAngleRadians);
+      quakeSkate.reset(facingAngleRadians: movement.facingAngleRadians);
+    }
+    if (showPopup) {
+      parent?.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2(0, -86),
+          text: enabled ? 'ROLLER-BLADE MODE: ON' : 'ROLLER-BLADE MODE: OFF',
+          color: enabled
+              ? const Color(0xFF34D399)
+              : const Color(0xFFCBD5E1),
+          fontSize: 13.5,
+          duration: 0.75,
+        ),
+      );
+    }
+  }
+
+  /// Current real movement speed in px/s (for Race Track speedometer & HUD).
+  double get currentMoveSpeed {
+    if (isSonicDashing) {
+      final cfg = configGetter();
+      final baseDash =
+          cfg.hero.dashDistance / math.max(0.01, cfg.hero.dashDuration);
+      return baseDash *
+          cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier *
+          overchargeMoveSpeedMultiplier;
+    }
+    if (isSonicRunning) {
+      final cfg = configGetter();
+      return cfg.hero.runSpeed *
+          cfg.abilities.sonicSet.ultraSonicDash.holdRunSpeedMultiplier *
+          overchargeMoveSpeedMultiplier;
+    }
+    if (quakeSkateMode) {
+      return quakeSkate.currentSpeed;
+    }
+    return movement.currentVelocity.length;
   }
 
   bool get isFullHp => hp >= maxHp - 0.01;
@@ -782,8 +850,10 @@ class HeroComponent extends PositionComponent {
   void stepHero(
     double dt, {
     required Direction8? heldWasd,
+    int? heldWasdMask,
     double? energyRegenOverridePerSecond,
     bool holdSonicU = false,
+    bool isOffTrack = false,
   }) {
     if (_invulnTimer > 0) {
       _invulnTimer = math.max(0.0, _invulnTimer - dt);
@@ -911,6 +981,13 @@ class HeroComponent extends PositionComponent {
         heldWasd: heldWasd,
         holdSonicU: holdSonicU,
       );
+    } else if (quakeSkateMode) {
+      _stepQuakeSkate(
+        dt,
+        arena: arena,
+        heldMask: heldWasdMask ?? movement.heldMask,
+        isOffTrack: isOffTrack,
+      );
     } else if (combat.canWalkNormally) {
       final moveDelta = movement.update(dt, movementLocked: false);
       combat.setFacingAngle(movement.facingAngleRadians);
@@ -926,6 +1003,12 @@ class HeroComponent extends PositionComponent {
       if (moveDelta.length2 > 1e-6) {
         final desired = position + moveDelta;
         position.setFrom(arena.resolveMovement(desired, hitboxRadius));
+      }
+      if (isOffTrack) {
+        // Gentle off-track notice only affects speed in Race Track when skating
+        quakeSkate.isOnOffTrackRough = true;
+      } else {
+        quakeSkate.isOnOffTrackRough = false;
       }
     } else {
       final allowWalkDuringAttack = configGetter().hero.walkDuringAttacks;
@@ -961,6 +1044,86 @@ class HeroComponent extends PositionComponent {
     _animTime += dt;
     final newP = position.y.round();
     if (priority != newP) priority = newP;
+  }
+
+  void _stepQuakeSkate(
+    double dt, {
+    required RoomArena arena,
+    required int heldMask,
+    required bool isOffTrack,
+  }) {
+    final skateDelta = quakeSkate.update(
+      dt,
+      heldMask: heldMask,
+      externalMoveSpeedMultiplier: overchargeMoveSpeedMultiplier,
+      isOffTrack: isOffTrack,
+    );
+
+    // Attacks & abilities still work smoothly while gliding!
+    final attackDashDelta = combat.isAttacking
+        ? combat.currentDashVelocity * dt
+        : Vector2.zero();
+    final totalDelta = skateDelta + attackDashDelta;
+
+    final startPos = position.clone();
+    if (totalDelta.length2 > 1e-6) {
+      final dist = totalDelta.length;
+      final subSteps = math.max(1, (dist / 20.0).ceil());
+      final subDelta = totalDelta / subSteps.toDouble();
+      for (var s = 0; s < subSteps; s++) {
+        final desired = position + subDelta;
+        position.setFrom(arena.resolveMovement(desired, hitboxRadius));
+      }
+    }
+    final actualDelta = position - startPos;
+    quakeSkate.syncAfterCollision(
+      desiredDelta: totalDelta,
+      actualDelta: actualDelta,
+      dt: dt,
+    );
+
+    movement.setFacingAngle(quakeSkate.headingAngleRadians);
+    if (!combat.isAttacking) {
+      combat.setFacingAngle(quakeSkate.headingAngleRadians);
+    }
+
+    // Spawn sleek skate speed afterimages above 1.6x normal run speed
+    final speedRatio = quakeSkate.currentSpeed /
+        math.max(1.0, configGetter().hero.runSpeed);
+    if (speedRatio >= 1.65) {
+      _dashGhostCooldown -= dt;
+      if (_dashGhostCooldown <= 0.0) {
+        _dashGhostCooldown = (0.065 / speedRatio).clamp(0.018, 0.045);
+        _spawnSkateGhost(speedRatio);
+      }
+    } else {
+      _dashGhostCooldown = 0.0;
+    }
+  }
+
+  void _spawnSkateGhost(double speedRatio) {
+    if (!sprites.isLoaded) return;
+    final img = sprites.knightImage(KnightSheet.run);
+    final col = ((_animTime * (18.0 + speedRatio * 5.0)).floor()) % 15;
+    final row = Direction8.fromAngle(quakeSkate.headingAngleRadians).spriteRow;
+    final src = ui.Rect.fromLTWH(col * 128.0, row * 128.0, 128, 128);
+    final Color color;
+    if (speedRatio >= 3.2) {
+      color = const Color(0xFFF87171);
+    } else if (speedRatio >= 2.2) {
+      color = const Color(0xFFFBBF24);
+    } else {
+      color = const Color(0xFF34D399);
+    }
+    parent?.add(
+      DashGhostVfx(
+        sheet: img,
+        srcRect: src,
+        worldPos: position,
+        ghostColor: color,
+        duration: 0.16,
+      ),
+    );
   }
 
   void _stepUltraSonicDash(
@@ -1217,16 +1380,31 @@ class HeroComponent extends PositionComponent {
 
     final weaponColor = _weaponThemeColor(combat.activeWeapon);
 
-    // Subtle weapon-colored aura ring at hero's feet (brightens while sprinting/dashing)
-    final ringColor = movement.isMovementDashing
-        ? const Color(0xFF93C5FD)
-        : (movement.isRunning ? const Color(0xFF67E8F9) : weaponColor);
-    final ringAlpha = movement.isMovementDashing
-        ? 0.80
-        : (movement.isRunning ? 0.72 : 0.45);
+    // Subtle weapon-colored aura ring at hero's feet (brightens while sprinting/dashing/skating)
+    final double skateSpeedRatio = quakeSkateMode
+        ? quakeSkate.currentSpeed / math.max(1.0, configGetter().hero.runSpeed)
+        : 0.0;
+    final ringColor = quakeSkateMode
+        ? (quakeSkate.isBraking
+              ? const Color(0xFFF87171)
+              : (skateSpeedRatio >= 3.0
+                    ? const Color(0xFFEF4444)
+                    : (skateSpeedRatio >= 2.0
+                          ? const Color(0xFFFBBF24)
+                          : const Color(0xFF34D399))))
+        : (movement.isMovementDashing
+              ? const Color(0xFF93C5FD)
+              : (movement.isRunning ? const Color(0xFF67E8F9) : weaponColor));
+    final ringAlpha = quakeSkateMode
+        ? (quakeSkate.isActivelyPumping ? 0.92 : 0.72)
+        : (movement.isMovementDashing
+              ? 0.80
+              : (movement.isRunning ? 0.72 : 0.45));
     _ringPaint
-      ..strokeWidth = movement.isRunning || movement.isMovementDashing
-          ? 2.6
+      ..strokeWidth = quakeSkateMode ||
+              movement.isRunning ||
+              movement.isMovementDashing
+          ? 2.8
           : 2.0
       ..color = ringColor.withValues(alpha: ringAlpha);
     canvas.drawOval(_auraOvalRect, _ringPaint);
@@ -1264,6 +1442,10 @@ class HeroComponent extends PositionComponent {
     } else if (_isSonicRunning) {
       sheetImg = sprites.knightImage(KnightSheet.run);
       frameCol = ((_animTime * 32.0).floor()) % 15;
+    } else if (quakeSkateMode && quakeSkate.currentSpeed > 18.0) {
+      sheetImg = sprites.knightImage(KnightSheet.run);
+      final speedScale = (quakeSkate.currentSpeed / 330.0).clamp(0.6, 3.2);
+      frameCol = ((_animTime * 16.0 * speedScale).floor()) % 15;
     } else if (movement.isMovementDashing) {
       sheetImg = sprites.knightImage(KnightSheet.roll);
       frameCol = (movement.dashProgress * 14.99).floor().clamp(0, 14);
@@ -1352,12 +1534,16 @@ class HeroComponent extends PositionComponent {
   void _renderMovementDirectionArrow(ui.Canvas canvas, Color accentColor) {
     final angle = combat.isAttacking
         ? combat.facingAngleRadians
-        : movement.facingAngleRadians;
+        : (quakeSkateMode
+              ? quakeSkate.headingAngleRadians
+              : movement.facingAngleRadians);
     final mode = movement.mode;
-    final isSteeredMode = mode != HeroMovementMode.instant8Way;
+    final isSteeredMode = quakeSkateMode || mode != HeroMovementMode.instant8Way;
 
-    // Show live steering arc + desired WASD target marker in Smooth Turn & Momentum Drift
-    if (!combat.isAttacking) {
+    // Render live Quake 3 CGaz sweet-spot arc + Virtual Camera needle when skating
+    if (quakeSkateMode) {
+      _renderCgazSweetSpotArc(canvas);
+    } else if (!combat.isAttacking) {
       final targetAngle = movement.targetAngleRadians;
       if (targetAngle != null) {
         final diff = normalizeAngleRadians(targetAngle - angle);
@@ -1425,6 +1611,108 @@ class HeroComponent extends PositionComponent {
     _arrowFillPaint.color = fillColor.withValues(alpha: arrowAlpha);
     canvas.drawPath(_arrowPath, _arrowFillPaint);
     canvas.drawPath(_arrowPath, _arrowStrokePaint);
+  }
+
+  void _renderCgazSweetSpotArc(ui.Canvas canvas) {
+    final velAngle = quakeSkate.headingAngleRadians;
+    final camAngle = quakeSkate.virtualCameraAngleRadians;
+    final camOffset = quakeSkate.cameraOffsetRadians;
+    final minAng = quakeSkate.currentMinAngleRadians;
+    final sweetOuter = quakeSkate.currentSweetSpotOuterRadians;
+    final maxOff =
+        configGetter().quakeSkate.maxCameraOffsetDegrees * (math.pi / 180.0);
+    final zone = quakeSkate.currentZone;
+
+    // 1. Center gray Dead Zone arc
+    _cgazArcPaint
+      ..strokeWidth = 4.5
+      ..color = const Color(0x6694A3B8);
+    canvas.drawArc(
+      _cgazArcRect,
+      velAngle - minAng,
+      minAng * 2.0,
+      false,
+      _cgazArcPaint,
+    );
+
+    // 2. Left & Right Sweet Spot green bands (brighter & thicker when needle is inside!)
+    final sweetSpan = math.max(0.02, sweetOuter - minAng);
+    final leftLit = zone == SkateZone.sweetSpot && camOffset < 0.0;
+    final rightLit = zone == SkateZone.sweetSpot && camOffset > 0.0;
+
+    // Left Sweet Spot
+    _cgazArcPaint
+      ..strokeWidth = leftLit ? 9.5 : 6.0
+      ..color = leftLit
+          ? const Color(0xEE4ADE80)
+          : const Color(0x9910B981);
+    canvas.drawArc(
+      _cgazArcRect,
+      velAngle - sweetOuter,
+      sweetSpan,
+      false,
+      _cgazArcPaint,
+    );
+
+    // Right Sweet Spot
+    _cgazArcPaint
+      ..strokeWidth = rightLit ? 9.5 : 6.0
+      ..color = rightLit
+          ? const Color(0xEE4ADE80)
+          : const Color(0x9910B981);
+    canvas.drawArc(
+      _cgazArcRect,
+      velAngle + minAng,
+      sweetSpan,
+      false,
+      _cgazArcPaint,
+    );
+
+    // 3. Outer Over-Turn amber bands (past sweet spot up to max camera offset)
+    final overSpan = math.max(0.0, maxOff - sweetOuter);
+    if (overSpan > 0.01) {
+      _cgazArcPaint
+        ..strokeWidth = 4.0
+        ..color = const Color(0x66F59E0B);
+      canvas.drawArc(
+        _cgazArcRect,
+        velAngle - maxOff,
+        overSpan,
+        false,
+        _cgazArcPaint,
+      );
+      canvas.drawArc(
+        _cgazArcRect,
+        velAngle + sweetOuter,
+        overSpan,
+        false,
+        _cgazArcPaint,
+      );
+    }
+
+    // 4. Virtual Camera needle + glowing tip dot
+    final needleColor = switch (zone) {
+      SkateZone.sweetSpot => const Color(0xFFFEF08A),
+      SkateZone.overTurn => const Color(0xFFFB923C),
+      SkateZone.braking => const Color(0xFFEF4444),
+      SkateZone.deadZone || SkateZone.idle => const Color(0xFFFDE047),
+    };
+    final cosC = math.cos(camAngle);
+    final sinC = math.sin(camAngle);
+    final innerPt = ui.Offset(cosC * 24.0, sinC * 24.0);
+    final tipPt = ui.Offset(cosC * 64.0, sinC * 64.0);
+    _cgazNeedlePaint
+      ..strokeWidth = zone == SkateZone.sweetSpot ? 3.4 : 2.6
+      ..color = needleColor;
+    canvas.drawLine(innerPt, tipPt, _cgazNeedlePaint);
+
+    _cgazTipFillPaint.color = needleColor;
+    canvas.drawCircle(
+      tipPt,
+      zone == SkateZone.sweetSpot ? 5.2 : 4.2,
+      _cgazTipFillPaint,
+    );
+    canvas.drawCircle(tipPt, 5.0, _targetDotStrokePaint);
   }
 
   void _renderAttackZoneAndWeaponArc(ui.Canvas canvas, ActiveSwingSpec swing) {

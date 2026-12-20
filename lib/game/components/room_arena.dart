@@ -112,12 +112,14 @@ class RoomArena extends PositionComponent {
     final fullRect = ui.Rect.fromLTWH(0, 0, arenaWidth, arenaHeight);
     final vis = visibleRectGetter();
 
-    // 1 SINGLE drawRect call for the entire staggered stone + isometric diamond floor!
+    // 1 SINGLE drawRect call for the entire floor!
     final visibleFloor = fullRect.intersect(vis.inflate(64));
     if (!visibleFloor.isEmpty) {
-      final floorPaint = roomType == RoomType.training
-          ? sprites.trainingFloorPaint
-          : sprites.battleFloorPaint;
+      final floorPaint = switch (roomType) {
+        RoomType.training => sprites.trainingFloorPaint,
+        RoomType.battle => sprites.battleFloorPaint,
+        RoomType.raceTrack => sprites.raceFloorPaint,
+      };
       canvas.drawRect(visibleFloor, floorPaint);
     }
 
@@ -136,7 +138,7 @@ class RoomArena extends PositionComponent {
           _trainingRingPaint,
         );
       }
-    } else {
+    } else if (roomType == RoomType.battle) {
       final center = ui.Offset(arenaWidth * 0.5, arenaHeight * 0.5);
       final outer = ui.Rect.fromCenter(center: center, width: 420, height: 310);
       if (outer.overlaps(vis)) {

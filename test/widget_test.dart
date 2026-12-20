@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:combat_prototype/audio/combat_audio.dart';
 import 'package:combat_prototype/combat/combat_controller.dart';
 import 'package:combat_prototype/combat/movement_controller.dart';
+import 'package:combat_prototype/combat/quake_skate_controller.dart';
 import 'package:combat_prototype/config/game_config.dart';
 import 'package:combat_prototype/game/combat_game.dart';
 import 'package:combat_prototype/game/components/ability_components.dart';
@@ -12,6 +13,7 @@ import 'package:combat_prototype/game/components/enemy_monster.dart';
 import 'package:combat_prototype/game/components/energy_circle.dart';
 import 'package:combat_prototype/game/components/hero_component.dart';
 import 'package:combat_prototype/game/components/projectile_component.dart';
+import 'package:combat_prototype/game/components/race_track_component.dart';
 import 'package:combat_prototype/game/components/room_arena.dart';
 import 'package:combat_prototype/game/components/vfx_components.dart';
 import 'package:combat_prototype/game/sprite_bank.dart';
@@ -3798,6 +3800,461 @@ void main() {
         await tester.tap(find.text('F1'));
         await tester.pumpAndSettle();
         expect(find.textContaining('REDLINE'), findsNothing);
+      }
+
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    });
+  });
+
+  group('Quake 3 Roller-Blade Movement (Space) & Race Track Room', () {
+    test('Virtual Camera + CGaz Sweet Spot: W reaches 1.5x run, WA/WD and A/D accelerate uncapped with zero A/D slowdown, A+W hovering beats A<->D swinging, and sweet spot narrows with speed', () {
+      final cfg = GameConfig.defaults();
+      final skate = QuakeSkateController(config: cfg);
+      skate.reset(facingAngleRadians: Direction8.north.angleRadians);
+      final expectedBase = cfg.hero.runSpeed * 1.5; // 495 px/s
+
+      // 1. Hold W straight for 2s -> accelerates up to 1.5x run speed (495) and stays in deadZone
+      for (var i = 0; i < 100; i++) {
+        skate.update(0.02, heldMask: WasdBits.w);
+      }
+      expect(skate.currentSpeed, closeTo(expectedBase, 2.0));
+      expect(skate.currentZone, SkateZone.deadZone);
+      expect(skate.cameraOffsetRadians.abs(), closeTo(0.0, 1e-4));
+
+      // Record low-speed CGaz sweet spot width
+      final minAngLow = skate.currentMinAngleDegrees;
+      final sweetWidthLow =
+          skate.currentSweetSpotOuterDegrees - skate.currentMinAngleDegrees;
+      expect(minAngLow, closeTo(18.0, 0.5));
+      expect(sweetWidthLow, greaterThan(40.0));
+
+      // 2. Hold W+D -> rotates Virtual Camera into right green Sweet Spot and accelerates past 1.5x run!
+      for (var i = 0; i < 15; i++) {
+        skate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
+      }
+      expect(skate.currentZone, SkateZone.sweetSpot);
+      expect(skate.currentSpeed, greaterThan(expectedBase + 40.0));
+
+      // 3. Pure A/D at high speed rotates camera faster and NEVER decreases speed!
+      skate.velocity.setValues(0.0, -1100.0);
+      skate.seedFromVelocity(
+        Vector2(0.0, -1100.0),
+        fallbackHeading: Direction8.north.angleRadians,
+      );
+      final minAngHigh = skate.currentMinAngleDegrees;
+      final sweetWidthHigh =
+          skate.currentSweetSpotOuterDegrees - skate.currentMinAngleDegrees;
+      // Higher speed -> larger min angle & narrower green sweet spot!
+      expect(minAngHigh, greaterThan(minAngLow + 35.0));
+      expect(sweetWidthHigh, lessThan(sweetWidthLow * 0.5));
+
+      var prevSpeed = skate.currentSpeed;
+      for (var i = 0; i < 40; i++) {
+        skate.update(0.02, heldMask: WasdBits.a);
+        expect(skate.currentSpeed, greaterThanOrEqualTo(prevSpeed - 1e-3));
+        prevSpeed = skate.currentSpeed;
+      }
+      expect(skate.currentSpeed, greaterThan(1100.0));
+
+      // 4. Pro technique: Hovering inside the left Sweet Spot by alternating sideways & forward
+      //    keys (rolling world-space WASD naturally as velocity curves) beats swinging across the dead zone!
+      int dirToMask(Direction8 dir) {
+        switch (dir) {
+          case Direction8.north:
+            return WasdBits.w;
+          case Direction8.northEast:
+            return WasdBits.w | WasdBits.d;
+          case Direction8.east:
+            return WasdBits.d;
+          case Direction8.southEast:
+            return WasdBits.s | WasdBits.d;
+          case Direction8.south:
+            return WasdBits.s;
+          case Direction8.southWest:
+            return WasdBits.s | WasdBits.a;
+          case Direction8.west:
+            return WasdBits.a;
+          case Direction8.northWest:
+            return WasdBits.w | WasdBits.a;
+        }
+      }
+
+      final hoverSkate = QuakeSkateController(config: cfg)
+        ..seedFromVelocity(
+          Vector2(0.0, -1100.0),
+          fallbackHeading: Direction8.north.angleRadians,
+        );
+      // Enter left sweet spot first with A
+      for (var i = 0; i < 18; i++) {
+        hoverSkate.update(0.02, heldMask: WasdBits.a);
+      }
+      final hoverStartSpeed = hoverSkate.currentSpeed;
+      // Now feather sideways (90° left of current vel) and forward (0° along vel) for 2.0s!
+      var sweetTicks = 0;
+      for (var i = 0; i < 100; i++) {
+        final absOff = hoverSkate.cameraOffsetRadians.abs();
+        final midSweet =
+            (hoverSkate.currentMinAngleRadians +
+                hoverSkate.currentSweetSpotOuterRadians) *
+            0.5;
+        final desiredDir = absOff < midSweet
+            ? Direction8.fromAngle(hoverSkate.headingAngleRadians - math.pi * 0.5)
+            : Direction8.fromAngle(hoverSkate.headingAngleRadians);
+        hoverSkate.update(0.02, heldMask: dirToMask(desiredDir));
+        if (hoverSkate.currentZone == SkateZone.sweetSpot) {
+          sweetTicks += 1;
+        }
+      }
+      final hoverGain = hoverSkate.currentSpeed - hoverStartSpeed;
+      expect(sweetTicks, greaterThan(80));
+
+      // Compare against swinging left <-> right across the dead zone for 2.0s
+      final swingSkate = QuakeSkateController(config: cfg)
+        ..seedFromVelocity(
+          Vector2(0.0, -hoverStartSpeed),
+          fallbackHeading: Direction8.north.angleRadians,
+        );
+      for (var i = 0; i < 100; i++) {
+        final sideSign = ((i ~/ 25).isEven) ? -1.0 : 1.0;
+        final sideDir = Direction8.fromAngle(
+          swingSkate.headingAngleRadians + sideSign * math.pi * 0.5,
+        );
+        swingSkate.update(0.02, heldMask: dirToMask(sideDir));
+      }
+      final swingGain = swingSkate.currentSpeed - hoverStartSpeed;
+      expect(hoverGain, greaterThan(swingGain * 1.25));
+
+      // 5. Going South + pressing A turns screen-LEFT (West, vx < 0), pressing D turns screen-RIGHT (East, vx > 0), and W brakes!
+      final southSkate = QuakeSkateController(config: cfg)
+        ..seedFromVelocity(
+          Vector2(0.0, 600.0), // Moving straight South (+Y)
+          fallbackHeading: Direction8.south.angleRadians,
+        );
+      for (var i = 0; i < 15; i++) {
+        southSkate.update(0.02, heldMask: WasdBits.a);
+      }
+      expect(southSkate.velocity.x, lessThan(-20.0)); // Turned West (screen-left)!
+
+      final southRight = QuakeSkateController(config: cfg)
+        ..seedFromVelocity(
+          Vector2(0.0, 600.0), // Moving straight South (+Y)
+          fallbackHeading: Direction8.south.angleRadians,
+        );
+      for (var i = 0; i < 15; i++) {
+        southRight.update(0.02, heldMask: WasdBits.d);
+      }
+      expect(southRight.velocity.x, greaterThan(20.0)); // Turned East (screen-right)!
+
+      // Pressing opposite direction (W while going South, or S while going North) brakes sharply!
+      southSkate.seedFromVelocity(
+        Vector2(0.0, 900.0),
+        fallbackHeading: Direction8.south.angleRadians,
+      );
+      for (var i = 0; i < 15; i++) {
+        southSkate.update(0.02, heldMask: WasdBits.w);
+      }
+      expect(southSkate.currentZone, SkateZone.braking);
+      expect(southSkate.currentSpeed, lessThan(650.0));
+
+      // Pressing S while going North brakes sharply
+      skate.seedFromVelocity(
+        Vector2(0.0, -900.0),
+        fallbackHeading: Direction8.north.angleRadians,
+      );
+      for (var i = 0; i < 15; i++) {
+        skate.update(0.02, heldMask: WasdBits.s);
+      }
+      expect(skate.currentZone, SkateZone.braking);
+      expect(skate.currentSpeed, lessThan(650.0));
+
+      // 6. Going off-track on rough grass/gravel bleeds excess speed smoothly when enabled
+      skate.velocity.setValues(0.0, -1000.0);
+      for (var i = 0; i < 30; i++) {
+        skate.update(0.02, heldMask: WasdBits.w, isOffTrack: true);
+      }
+      expect(skate.currentSpeed, lessThan(500.0));
+
+      // 7. When offTrackFrictionEnabled is false, green grass causes NO slowdown
+      final noGrassCfg = cfg.copyWith(
+        quakeSkate: cfg.quakeSkate.copyWith(offTrackFrictionEnabled: false),
+      );
+      final reparsedNoGrass = GameConfig.fromYamlString(noGrassCfg.toYamlString());
+      expect(reparsedNoGrass.quakeSkate.offTrackFrictionEnabled, isFalse);
+
+      skate.updateConfig(noGrassCfg);
+      skate.velocity.setValues(0.0, -1000.0);
+      for (var i = 0; i < 30; i++) {
+        skate.update(0.02, heldMask: WasdBits.w, isOffTrack: true);
+      }
+      expect(skate.currentSpeed, closeTo(1000.0, 1.0));
+    });
+
+    test('Space key toggles Roller-Blade mode preserving momentum and allows attacking while gliding', () {
+      final cfg = GameConfig.defaults();
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: RoomType.training,
+        arenaWidth: 2400,
+        arenaHeight: 1600,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      game.sprites = sprites;
+      game.combat = HeroCombatController(config: cfg);
+      game.movement = HeroMovementController(config: cfg);
+      game.hero = HeroComponent(
+        startPos: Vector2(500, 500),
+        sprites: sprites,
+        combat: game.combat,
+        movement: game.movement,
+        configGetter: () => game.config,
+        arenaGetter: () => arena,
+        targetsGetter: () => const [],
+        onHeroDied: () {},
+      );
+      game.isReady = true;
+
+      // Walk East in normal movement mode, then press Space -> preserves East velocity!
+      game.movement.syncHeldMask(WasdBits.d, movementLocked: false);
+      game.hero.stepHero(0.05, heldWasd: Direction8.east, heldWasdMask: WasdBits.d);
+      expect(game.hero.quakeSkateMode, isFalse);
+
+      const spaceDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.space,
+        logicalKey: LogicalKeyboardKey.space,
+        timeStamp: Duration(milliseconds: 100),
+      );
+      game.onKeyEvent(spaceDown, {
+        LogicalKeyboardKey.keyD,
+        LogicalKeyboardKey.space,
+      });
+      expect(game.hero.quakeSkateMode, isTrue);
+      expect(game.hero.quakeSkate.currentSpeed, closeTo(cfg.hero.walkSpeed, 5.0));
+
+      // Accelerate while skating (holding D along East heading), then trigger melee attack -> keeps gliding!
+      for (var i = 0; i < 30; i++) {
+        game.hero.stepHero(0.02, heldWasd: Direction8.east, heldWasdMask: WasdBits.d);
+      }
+      final xBeforeAttack = game.hero.position.x;
+      game.combat.requestAttack(AttackKind.light);
+      expect(game.combat.isAttacking, isTrue);
+      for (var i = 0; i < 10; i++) {
+        game.hero.stepHero(0.02, heldWasd: Direction8.east, heldWasdMask: WasdBits.d);
+      }
+      expect(game.hero.position.x, greaterThan(xBeforeAttack + 80.0));
+
+      // Second Space press turns Roller-Blade mode OFF cleanly
+      game.onKeyEvent(spaceDown, {LogicalKeyboardKey.space});
+      expect(game.hero.quakeSkateMode, isFalse);
+    });
+
+    test('RaceTrackComponent builds a non-circular closed circuit, detects on/off-track accurately, and renders cleanly', () {
+      final cfg = GameConfig.defaults();
+      final track = RaceTrackComponent(
+        arenaWidth: cfg.raceTrack.width,
+        arenaHeight: cfg.raceTrack.height,
+        trackHalfWidth: cfg.raceTrack.trackHalfWidth,
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 4200, 2800),
+      );
+
+      // Start line is on the paved asphalt track; far arena center is off-track gravel
+      expect(track.isOnTrack(track.startLinePosition), isTrue);
+      expect(
+        track.isOnTrack(Vector2(cfg.raceTrack.width * 0.5, cfg.raceTrack.height * 0.56)),
+        isFalse,
+      );
+
+      // Verify circuit is NOT a perfect circle (significant radial variance from centroid)
+      final pts = track.centerline;
+      var cx = 0.0;
+      var cy = 0.0;
+      for (final p in pts) {
+        cx += p.x;
+        cy += p.y;
+      }
+      cx /= pts.length;
+      cy /= pts.length;
+      final centroid = Vector2(cx, cy);
+      var minR = double.infinity;
+      var maxR = 0.0;
+      for (final p in pts) {
+        final r = p.distanceTo(centroid);
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+      }
+      expect(maxR / minR, greaterThan(1.45));
+
+      // Render cleanly onto a PictureRecorder canvas
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder, const ui.Rect.fromLTWH(0, 0, 4200, 2800));
+      track.render(canvas);
+      recorder.endRecording().dispose();
+
+      // 20k Vertical track: 20,000 px long vertical straight facing North (-pi/2)
+      final vTrack = RaceTrackComponent(
+        arenaWidth: 2200.0,
+        arenaHeight: cfg.raceTrack.verticalTrackLength + 800.0,
+        trackHalfWidth: cfg.raceTrack.trackHalfWidth,
+        visibleRectGetter: () => const ui.Rect.fromLTWH(500, 19800, 1280, 720),
+        layout: RaceTrackLayout.vertical20k,
+      );
+      expect(vTrack.verticalTrackLength, closeTo(20000.0, 1e-3));
+      expect(vTrack.startHeadingRadians, closeTo(-math.pi * 0.5, 1e-6));
+      expect(vTrack.isOnTrack(vTrack.startLinePosition), isTrue);
+      expect(vTrack.isOnTrack(Vector2(1100.0, 10000.0)), isTrue);
+      expect(vTrack.isOnTrack(Vector2(1100.0 + 300.0, 10000.0)), isFalse);
+      final vRec = ui.PictureRecorder();
+      final vCanvas = ui.Canvas(vRec, const ui.Rect.fromLTWH(0, 0, 2200, 21000));
+      vTrack.render(vCanvas);
+      vRec.endRecording().dispose();
+
+      // YAML round-trip preserves quakeSkate and raceTrack values
+      final reparsed = GameConfig.fromYamlString(cfg.toYamlString());
+      expect(reparsed.quakeSkate.baseSpeedRunMultiplier, 1.5);
+      expect(reparsed.quakeSkate.strafeAcceleration, closeTo(0.90, 1e-6));
+      expect(reparsed.quakeSkate.sweetSpotWidthFactor, closeTo(0.62, 1e-6));
+      expect(reparsed.quakeSkate.waCameraTurnRateDegreesPerSecond, 135.0);
+      expect(reparsed.quakeSkate.adCameraTurnRateDegreesPerSecond, 225.0);
+      expect(reparsed.quakeSkate.wCameraRecenterRateDegreesPerSecond, 95.0);
+      expect(reparsed.quakeSkate.baseTurnRateDegreesPerSecond, 155.0);
+      expect(reparsed.raceTrack.layout, RaceTrackLayout.vertical20k);
+      expect(reparsed.raceTrack.verticalTrackLength, 20000.0);
+      expect(reparsed.raceTrack.width, 4200.0);
+      expect(reparsed.raceTrack.height, 2800.0);
+      expect(reparsed.raceTrack.trackHalfWidth, 135.0);
+    });
+
+    testWidgets('Race Track HUD shows speedometer, Space skate pill, and Configure Mechanics button cleanly without overflow', (
+      tester,
+    ) async {
+      final cfg = GameConfig.defaults();
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: RoomType.raceTrack,
+        arenaWidth: cfg.raceTrack.width,
+        arenaHeight: cfg.raceTrack.height,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      game.sprites = sprites;
+      game.combat = HeroCombatController(config: cfg);
+      game.movement = HeroMovementController(config: cfg);
+      game.hero = HeroComponent(
+        startPos: Vector2(1200, 2200),
+        sprites: sprites,
+        combat: game.combat,
+        movement: game.movement,
+        configGetter: () => game.config,
+        arenaGetter: () => arena,
+        targetsGetter: () => const [],
+        onHeroDied: () {},
+      );
+      game.currentRoom = RoomType.raceTrack;
+      game.hero.setQuakeSkateMode(true, showPopup: false);
+      game.isReady = true;
+      game.hudNotifier.value = HudSnapshot(
+        room: RoomType.raceTrack,
+        heroHp: 250,
+        heroMaxHp: 250,
+        heroEnergy: 100,
+        heroMaxEnergy: 100,
+        activeAbilitySet: AbilitySetType.fire,
+        heroRedEnergy: 0,
+        heroMaxRedEnergy: 100,
+        fireShieldRemaining: 0,
+        fireShieldMax: 0,
+        fireShieldDurationRemaining: 0,
+        controllableChakramPhase: null,
+        chakramHoverRemaining: 0,
+        activeChakramCount: 0,
+        fireSpiritActive: false,
+        fireSpiritProgress: 0,
+        isSonicMoving: false,
+        kineticArmorDurationRemaining: 0,
+        kineticArmorDamageReductionPercent: 0,
+        overchargeDurationRemaining: 0,
+        movementMode: cfg.hero.movementMode,
+        alwaysRun: false,
+        movementState: MovementState.idle,
+        quakeSkateMode: true,
+        skateZone: SkateZone.sweetSpot,
+        currentSpeedPxPerSec: 660,
+        peakSpeedPxPerSec: 990,
+        speedRunMultiplier: 2.0,
+        isOnRaceTrack: true,
+        raceTrackLayout: RaceTrackLayout.vertical20k,
+        cameraZoom: 1.0,
+        activeWeapon: WeaponType.sword,
+        pendingWeapon: null,
+        phase: AttackPhase.idle,
+        attackKind: AttackKind.light,
+        phaseProgress: 0,
+        totalSwingProgress: 0,
+        backDuration: 0.12,
+        forwardDuration: 0.10,
+        hitDuration: 0.17,
+        returnDuration: 0.14,
+        comboCount: 0,
+        speedMultiplier: 1.0,
+        currentSwingDealtDamage: false,
+        nextComboIsSpecial: false,
+        comboSequence: const [],
+        bufferedAttacks: const [],
+        lastTriggeredComboMove: null,
+        activeRepeatIndex: 1,
+        activeRepeatTotal: 1,
+        feedback: CombatFeedback.none,
+        hitLogs: const [],
+        dummyHp: 5000,
+        dummyMaxHp: 5000,
+        dummyDps: 0,
+        dummyRegenProgress: 1.0,
+        battleElapsedSeconds: 0,
+        battleKills: 0,
+        battleAliveMonsters: 0,
+        battleSpawnCount: 0,
+        nextSpawnInSeconds: 5.0,
+        bannerMessage: null,
+      );
+
+      for (final viewSize in [const Size(1280, 720), const Size(820, 560)]) {
+        tester.view.physicalSize = viewSize;
+        tester.view.devicePixelRatio = 1.0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: GameHudOverlay(
+                game: game,
+                isConfigOpen: false,
+                onToggleConfig: () {},
+                onRestoreGameFocus: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('RACE TRACK'), findsOneWidget);
+        expect(find.text('660 px/s'), findsOneWidget);
+        expect(find.text('2.00x'), findsOneWidget);
+        expect(find.text('SWEET SPOT!'), findsOneWidget);
+        expect(find.text('ASPHALT'), findsOneWidget);
+        expect(find.text('20k ↑'), findsOneWidget);
+        expect(find.text('Circuit'), findsOneWidget);
+        expect(find.text('[SPACE] SKATE: ON'), findsOneWidget);
+        expect(find.text('Configure Mechanics'), findsOneWidget);
       }
 
       addTearDown(tester.view.resetPhysicalSize);

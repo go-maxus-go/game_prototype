@@ -56,8 +56,10 @@ class SpriteBank {
   // Pre-baked seamless repeating floor shaders (1 draw call for any arena size!)
   late final ui.Image _trainingFloorTile;
   late final ui.Image _battleFloorTile;
+  late final ui.Image _raceFloorTile;
   late final ui.Paint trainingFloorPaint;
   late final ui.Paint battleFloorPaint;
+  late final ui.Paint raceFloorPaint;
 
   // Pre-sliced prop sprites from TX Props.png
   late final Sprite portalPadSprite;
@@ -144,6 +146,7 @@ class SpriteBank {
       baseColor: const ui.Color(0xFF1F1D24),
       slabAlpha: 0.28,
     );
+    _raceFloorTile = await _bakeGrassFloorTile();
 
     final identityMatrix = Float64List.fromList(<double>[
       1,
@@ -178,7 +181,38 @@ class SpriteBank {
         ui.TileMode.repeated,
         identityMatrix,
       );
+    raceFloorPaint = ui.Paint()
+      ..shader = ui.ImageShader(
+        _raceFloorTile,
+        ui.TileMode.repeated,
+        ui.TileMode.repeated,
+        identityMatrix,
+      );
     _isLoaded = true;
+  }
+
+  Future<ui.Image> _bakeGrassFloorTile() async {
+    const w = 128;
+    const h = 128;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, const ui.Rect.fromLTWH(0, 0, 128, 128));
+    canvas.drawRect(
+      const ui.Rect.fromLTWH(0, 0, 128, 128),
+      ui.Paint()..color = const ui.Color(0xFF1E2D1F),
+    );
+    final grassPaint = ui.Paint()
+      ..filterQuality = ui.FilterQuality.none
+      ..color = const ui.Color(0x70FFFFFF);
+    canvas.drawImageRect(
+      grass,
+      const ui.Rect.fromLTWH(0, 0, 128, 128),
+      const ui.Rect.fromLTWH(0, 0, 128, 128),
+      grassPaint,
+    );
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(w, h);
+    picture.dispose();
+    return image;
   }
 
   /// Bakes a seamless 192x144 staggered stone-slab + isometric diamond grid tile once at startup.

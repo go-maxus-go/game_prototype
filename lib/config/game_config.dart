@@ -178,7 +178,8 @@ class WeaponComboMove {
 
 enum RoomType {
   training('Training Sanctuary'),
-  battle('Battle Pit');
+  battle('Battle Pit'),
+  raceTrack('Race Track');
 
   const RoomType(this.label);
   final String label;
@@ -1997,6 +1998,320 @@ class AbilitiesConfig {
   }
 }
 
+class QuakeSkateConfig {
+  const QuakeSkateConfig({
+    this.baseSpeedRunMultiplier = 1.5,
+    this.baseAcceleration = 5.5,
+    this.strafeAcceleration = 0.90,
+    this.overturnAccelFactor = 0.25,
+    this.minDeadZoneDegrees = 18.0,
+    this.sweetSpotWidthFactor = 0.62,
+    this.waCameraTurnRateDegreesPerSecond = 135.0,
+    this.adCameraTurnRateDegreesPerSecond = 225.0,
+    this.wCameraRecenterRateDegreesPerSecond = 95.0,
+    this.maxCameraOffsetDegrees = 92.0,
+    this.baseTurnRateDegreesPerSecond = 155.0,
+    this.coastFrictionPerSecond = 0.45,
+    this.brakeDeceleration = 950.0,
+    this.offTrackFrictionEnabled = true,
+    this.offTrackDragPerSecond = 2.8,
+    this.offTrackMaxSpeedRunMultiplier = 0.65,
+  });
+
+  final double baseSpeedRunMultiplier;
+  final double baseAcceleration;
+  final double strafeAcceleration;
+  final double overturnAccelFactor;
+  final double minDeadZoneDegrees;
+  final double sweetSpotWidthFactor;
+  final double waCameraTurnRateDegreesPerSecond;
+  final double adCameraTurnRateDegreesPerSecond;
+  final double wCameraRecenterRateDegreesPerSecond;
+  final double maxCameraOffsetDegrees;
+  final double baseTurnRateDegreesPerSecond;
+  final double coastFrictionPerSecond;
+  final double brakeDeceleration;
+  final bool offTrackFrictionEnabled;
+  final double offTrackDragPerSecond;
+  final double offTrackMaxSpeedRunMultiplier;
+
+  QuakeSkateConfig copyWith({
+    double? baseSpeedRunMultiplier,
+    double? baseAcceleration,
+    double? strafeAcceleration,
+    double? overturnAccelFactor,
+    double? minDeadZoneDegrees,
+    double? sweetSpotWidthFactor,
+    double? waCameraTurnRateDegreesPerSecond,
+    double? adCameraTurnRateDegreesPerSecond,
+    double? wCameraRecenterRateDegreesPerSecond,
+    double? maxCameraOffsetDegrees,
+    double? baseTurnRateDegreesPerSecond,
+    double? coastFrictionPerSecond,
+    double? brakeDeceleration,
+    bool? offTrackFrictionEnabled,
+    double? offTrackDragPerSecond,
+    double? offTrackMaxSpeedRunMultiplier,
+  }) {
+    return QuakeSkateConfig(
+      baseSpeedRunMultiplier:
+          (baseSpeedRunMultiplier ?? this.baseSpeedRunMultiplier)
+              .clamp(0.5, 4.0),
+      baseAcceleration: (baseAcceleration ?? this.baseAcceleration)
+          .clamp(1.0, 20.0),
+      strafeAcceleration: (strafeAcceleration ?? this.strafeAcceleration)
+          .clamp(0.1, 12.0),
+      overturnAccelFactor: (overturnAccelFactor ?? this.overturnAccelFactor)
+          .clamp(0.0, 1.0),
+      minDeadZoneDegrees: (minDeadZoneDegrees ?? this.minDeadZoneDegrees)
+          .clamp(5.0, 45.0),
+      sweetSpotWidthFactor: (sweetSpotWidthFactor ?? this.sweetSpotWidthFactor)
+          .clamp(0.15, 0.95),
+      waCameraTurnRateDegreesPerSecond:
+          (waCameraTurnRateDegreesPerSecond ??
+                  this.waCameraTurnRateDegreesPerSecond)
+              .clamp(30.0, 360.0),
+      adCameraTurnRateDegreesPerSecond:
+          (adCameraTurnRateDegreesPerSecond ??
+                  this.adCameraTurnRateDegreesPerSecond)
+              .clamp(45.0, 480.0),
+      wCameraRecenterRateDegreesPerSecond:
+          (wCameraRecenterRateDegreesPerSecond ??
+                  this.wCameraRecenterRateDegreesPerSecond)
+              .clamp(20.0, 360.0),
+      maxCameraOffsetDegrees:
+          (maxCameraOffsetDegrees ?? this.maxCameraOffsetDegrees)
+              .clamp(60.0, 120.0),
+      baseTurnRateDegreesPerSecond:
+          (baseTurnRateDegreesPerSecond ?? this.baseTurnRateDegreesPerSecond)
+              .clamp(40.0, 420.0),
+      coastFrictionPerSecond:
+          (coastFrictionPerSecond ?? this.coastFrictionPerSecond)
+              .clamp(0.0, 5.0),
+      brakeDeceleration: (brakeDeceleration ?? this.brakeDeceleration)
+          .clamp(100.0, 3000.0),
+      offTrackFrictionEnabled:
+          offTrackFrictionEnabled ?? this.offTrackFrictionEnabled,
+      offTrackDragPerSecond:
+          (offTrackDragPerSecond ?? this.offTrackDragPerSecond)
+              .clamp(0.0, 10.0),
+      offTrackMaxSpeedRunMultiplier:
+          (offTrackMaxSpeedRunMultiplier ?? this.offTrackMaxSpeedRunMultiplier)
+              .clamp(0.2, 1.5),
+    );
+  }
+
+  factory QuakeSkateConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    QuakeSkateConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return QuakeSkateConfig(
+      baseSpeedRunMultiplier: _readDouble(
+        map,
+        'baseSpeedRunMultiplier',
+        fallback.baseSpeedRunMultiplier,
+        min: 0.5,
+        max: 4.0,
+      ),
+      baseAcceleration: _readDouble(
+        map,
+        'baseAcceleration',
+        fallback.baseAcceleration,
+        min: 1.0,
+        max: 20.0,
+      ),
+      strafeAcceleration: _readDouble(
+        map,
+        'strafeAcceleration',
+        fallback.strafeAcceleration,
+        min: 0.1,
+        max: 12.0,
+      ),
+      overturnAccelFactor: _readDouble(
+        map,
+        'overturnAccelFactor',
+        fallback.overturnAccelFactor,
+        min: 0.0,
+        max: 1.0,
+      ),
+      minDeadZoneDegrees: _readDouble(
+        map,
+        'minDeadZoneDegrees',
+        fallback.minDeadZoneDegrees,
+        min: 5.0,
+        max: 45.0,
+      ),
+      sweetSpotWidthFactor: _readDouble(
+        map,
+        'sweetSpotWidthFactor',
+        fallback.sweetSpotWidthFactor,
+        min: 0.15,
+        max: 0.95,
+      ),
+      waCameraTurnRateDegreesPerSecond: _readDouble(
+        map,
+        'waCameraTurnRateDegreesPerSecond',
+        fallback.waCameraTurnRateDegreesPerSecond,
+        min: 30.0,
+        max: 360.0,
+      ),
+      adCameraTurnRateDegreesPerSecond: _readDouble(
+        map,
+        'adCameraTurnRateDegreesPerSecond',
+        fallback.adCameraTurnRateDegreesPerSecond,
+        min: 45.0,
+        max: 480.0,
+      ),
+      wCameraRecenterRateDegreesPerSecond: _readDouble(
+        map,
+        'wCameraRecenterRateDegreesPerSecond',
+        fallback.wCameraRecenterRateDegreesPerSecond,
+        min: 20.0,
+        max: 360.0,
+      ),
+      maxCameraOffsetDegrees: _readDouble(
+        map,
+        'maxCameraOffsetDegrees',
+        fallback.maxCameraOffsetDegrees,
+        min: 60.0,
+        max: 120.0,
+      ),
+      baseTurnRateDegreesPerSecond: _readDouble(
+        map,
+        'baseTurnRateDegreesPerSecond',
+        fallback.baseTurnRateDegreesPerSecond,
+        min: 40.0,
+        max: 420.0,
+      ),
+      coastFrictionPerSecond: _readDouble(
+        map,
+        'coastFrictionPerSecond',
+        fallback.coastFrictionPerSecond,
+        min: 0.0,
+        max: 5.0,
+      ),
+      brakeDeceleration: _readDouble(
+        map,
+        'brakeDeceleration',
+        fallback.brakeDeceleration,
+        min: 100.0,
+        max: 3000.0,
+      ),
+      offTrackFrictionEnabled: _readBool(
+        map,
+        'offTrackFrictionEnabled',
+        fallback.offTrackFrictionEnabled,
+      ),
+      offTrackDragPerSecond: _readDouble(
+        map,
+        'offTrackDragPerSecond',
+        fallback.offTrackDragPerSecond,
+        min: 0.0,
+        max: 10.0,
+      ),
+      offTrackMaxSpeedRunMultiplier: _readDouble(
+        map,
+        'offTrackMaxSpeedRunMultiplier',
+        fallback.offTrackMaxSpeedRunMultiplier,
+        min: 0.2,
+        max: 1.5,
+      ),
+    );
+  }
+}
+
+enum RaceTrackLayout {
+  vertical20k(
+    'vertical20k',
+    '20k Vertical',
+    '20,000 px vertical straightaway for W + A/D Quake 3 acceleration testing.',
+  ),
+  circuit(
+    'circuit',
+    'Circuit',
+    'Technical non-circular loop with straight, sweeper, S-chicane & hairpin.',
+  );
+
+  const RaceTrackLayout(this.yamlKey, this.label, this.description);
+  final String yamlKey;
+  final String label;
+  final String description;
+
+  static RaceTrackLayout fromString(String? raw, RaceTrackLayout fallback) {
+    if (raw == null) return fallback;
+    final clean = raw.trim().toLowerCase();
+    for (final v in RaceTrackLayout.values) {
+      if (v.yamlKey.toLowerCase() == clean || v.name.toLowerCase() == clean) {
+        return v;
+      }
+    }
+    return fallback;
+  }
+}
+
+class RaceTrackConfig {
+  const RaceTrackConfig({
+    this.layout = RaceTrackLayout.vertical20k,
+    this.width = 4200.0,
+    this.height = 2800.0,
+    this.verticalTrackLength = 20000.0,
+    this.trackHalfWidth = 135.0,
+  });
+
+  final RaceTrackLayout layout;
+  final double width;
+  final double height;
+  final double verticalTrackLength;
+  final double trackHalfWidth;
+
+  RaceTrackConfig copyWith({
+    RaceTrackLayout? layout,
+    double? width,
+    double? height,
+    double? verticalTrackLength,
+    double? trackHalfWidth,
+  }) {
+    return RaceTrackConfig(
+      layout: layout ?? this.layout,
+      width: _clampMin(width ?? this.width, 1800.0),
+      height: _clampMin(height ?? this.height, 1200.0),
+      verticalTrackLength: (verticalTrackLength ?? this.verticalTrackLength)
+          .clamp(4000.0, 50000.0),
+      trackHalfWidth: (trackHalfWidth ?? this.trackHalfWidth).clamp(65.0, 260.0),
+    );
+  }
+
+  factory RaceTrackConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    RaceTrackConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return RaceTrackConfig(
+      layout: RaceTrackLayout.fromString(
+        map['layout']?.toString(),
+        fallback.layout,
+      ),
+      width: _readDouble(map, 'width', fallback.width, min: 1800.0),
+      height: _readDouble(map, 'height', fallback.height, min: 1200.0),
+      verticalTrackLength: _readDouble(
+        map,
+        'verticalTrackLength',
+        fallback.verticalTrackLength,
+        min: 4000.0,
+        max: 50000.0,
+      ),
+      trackHalfWidth: _readDouble(
+        map,
+        'trackHalfWidth',
+        fallback.trackHalfWidth,
+        min: 65.0,
+        max: 260.0,
+      ),
+    );
+  }
+}
+
 class GameConfig {
   const GameConfig({
     required this.hero,
@@ -2007,6 +2322,8 @@ class GameConfig {
     required this.trainingRoom,
     required this.battleRoom,
     this.abilities = const AbilitiesConfig(),
+    this.quakeSkate = const QuakeSkateConfig(),
+    this.raceTrack = const RaceTrackConfig(),
   });
 
   final HeroConfig hero;
@@ -2017,6 +2334,8 @@ class GameConfig {
   final TrainingRoomConfig trainingRoom;
   final BattleRoomConfig battleRoom;
   final AbilitiesConfig abilities;
+  final QuakeSkateConfig quakeSkate;
+  final RaceTrackConfig raceTrack;
 
   WeaponConfig weaponFor(WeaponType type) {
     switch (type) {
@@ -2049,6 +2368,8 @@ class GameConfig {
     TrainingRoomConfig? trainingRoom,
     BattleRoomConfig? battleRoom,
     AbilitiesConfig? abilities,
+    QuakeSkateConfig? quakeSkate,
+    RaceTrackConfig? raceTrack,
   }) {
     return GameConfig(
       hero: hero ?? this.hero,
@@ -2059,6 +2380,8 @@ class GameConfig {
       trainingRoom: trainingRoom ?? this.trainingRoom,
       battleRoom: battleRoom ?? this.battleRoom,
       abilities: abilities ?? this.abilities,
+      quakeSkate: quakeSkate ?? this.quakeSkate,
+      raceTrack: raceTrack ?? this.raceTrack,
     );
   }
 
@@ -2368,6 +2691,14 @@ class GameConfig {
         _asMap(parsed['abilities']),
         base.abilities,
       ),
+      quakeSkate: QuakeSkateConfig.fromMap(
+        _asMap(parsed['quakeSkate']),
+        base.quakeSkate,
+      ),
+      raceTrack: RaceTrackConfig.fromMap(
+        _asMap(parsed['raceTrack']),
+        base.raceTrack,
+      ),
     );
   }
 
@@ -2391,6 +2722,31 @@ hero:
   driftResponsiveness: ${_fmt(hero.driftResponsiveness)}
   hitboxRadius: ${_fmt(hero.hitboxRadius)}
   invulnerabilitySeconds: ${_fmt(hero.invulnerabilitySeconds)}
+
+quakeSkate:
+  baseSpeedRunMultiplier: ${_fmt(quakeSkate.baseSpeedRunMultiplier)}
+  baseAcceleration: ${_fmt(quakeSkate.baseAcceleration)}
+  strafeAcceleration: ${_fmt(quakeSkate.strafeAcceleration)}
+  overturnAccelFactor: ${_fmt(quakeSkate.overturnAccelFactor)}
+  minDeadZoneDegrees: ${_fmt(quakeSkate.minDeadZoneDegrees)}
+  sweetSpotWidthFactor: ${_fmt(quakeSkate.sweetSpotWidthFactor)}
+  waCameraTurnRateDegreesPerSecond: ${_fmt(quakeSkate.waCameraTurnRateDegreesPerSecond)}
+  adCameraTurnRateDegreesPerSecond: ${_fmt(quakeSkate.adCameraTurnRateDegreesPerSecond)}
+  wCameraRecenterRateDegreesPerSecond: ${_fmt(quakeSkate.wCameraRecenterRateDegreesPerSecond)}
+  maxCameraOffsetDegrees: ${_fmt(quakeSkate.maxCameraOffsetDegrees)}
+  baseTurnRateDegreesPerSecond: ${_fmt(quakeSkate.baseTurnRateDegreesPerSecond)}
+  coastFrictionPerSecond: ${_fmt(quakeSkate.coastFrictionPerSecond)}
+  brakeDeceleration: ${_fmt(quakeSkate.brakeDeceleration)}
+  offTrackFrictionEnabled: ${quakeSkate.offTrackFrictionEnabled}
+  offTrackDragPerSecond: ${_fmt(quakeSkate.offTrackDragPerSecond)}
+  offTrackMaxSpeedRunMultiplier: ${_fmt(quakeSkate.offTrackMaxSpeedRunMultiplier)}
+
+raceTrack:
+  layout: ${raceTrack.layout.yamlKey}
+  width: ${_fmt(raceTrack.width)}
+  height: ${_fmt(raceTrack.height)}
+  verticalTrackLength: ${_fmt(raceTrack.verticalTrackLength)}
+  trackHalfWidth: ${_fmt(raceTrack.trackHalfWidth)}
 
 combo:
   speedIncreasePercent: ${_fmt(combo.speedIncreasePercent)}
