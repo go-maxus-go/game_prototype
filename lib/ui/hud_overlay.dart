@@ -643,10 +643,17 @@ class GameHudOverlay extends StatelessWidget {
     final energyRatio = snap.heroMaxEnergy <= 0
         ? 0.0
         : (snap.heroEnergy / snap.heroMaxEnergy).clamp(0.0, 1.0);
+    final redRatio = snap.heroMaxRedEnergy <= 0
+        ? 0.0
+        : (snap.heroRedEnergy / snap.heroMaxRedEnergy).clamp(0.0, 1.0);
     final shieldRatio = snap.fireShieldMax <= 0
         ? 0.0
         : (snap.fireShieldRemaining / snap.fireShieldMax).clamp(0.0, 1.0);
     final isBattle = snap.room == RoomType.battle;
+    final overchargeReady =
+        snap.hasRedEnergy &&
+        snap.heroRedEnergy + 1e-6 >=
+            game.config.abilities.sonicSet.overcharge.minRedEnergyRequired;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -707,6 +714,28 @@ class GameHudOverlay extends StatelessWidget {
                       ),
                     ),
                   ],
+                  if (snap.isKineticArmorActive) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      'ARMOR ${snap.kineticArmorDamageReductionPercent.round()}% (${snap.kineticArmorDurationRemaining.toStringAsFixed(0)}s)',
+                      style: const TextStyle(
+                        color: Color(0xFF38BDF8),
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                  if (snap.isOverchargeActive) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      'OVERCHARGE ${snap.overchargeDurationRemaining.toStringAsFixed(0)}s',
+                      style: const TextStyle(
+                        color: Color(0xFFF87171),
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
                 ],
               ),
               const SizedBox(height: 3),
@@ -764,6 +793,74 @@ class GameHudOverlay extends StatelessWidget {
                   ),
                 ),
               ),
+              if (snap.hasRedEnergy) ...[
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'REDLINE ${snap.heroRedEnergy.floor()} / ${snap.heroMaxRedEnergy.toStringAsFixed(0)}',
+                      style: TextStyle(
+                        color: snap.isOverchargeActive || overchargeReady
+                            ? const Color(0xFFFCA5A5)
+                            : const Color(0xFFF87171),
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (!isBattle) ...[
+                      const SizedBox(width: 6),
+                      InkWell(
+                        canRequestFocus: false,
+                        borderRadius: BorderRadius.circular(4),
+                        onTap: () {
+                          game.fillRedEnergyInTraining();
+                          onRestoreGameFocus();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0x33EF4444),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: const Color(0xFFEF4444),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: const Text(
+                            'FILL RED',
+                            style: TextStyle(
+                              color: Color(0xFFFECACA),
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                SizedBox(
+                  width: 150,
+                  height: 6,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      value: redRatio,
+                      backgroundColor: const Color(0xFF1E293B),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        snap.isOverchargeActive
+                            ? const Color(0xFFFCA5A5)
+                            : const Color(0xFFEF4444),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(width: 10),
@@ -1452,91 +1549,249 @@ class GameHudOverlay extends StatelessWidget {
 
   Widget _buildAbilitiesBar(HudSnapshot snap) {
     final ab = game.config.abilities;
+    final isFireSet = snap.activeAbilitySet == AbilitySetType.fire;
+    final canSwitchSet = snap.room == RoomType.training;
 
-    // U: Fire Shield
-    final shieldCost = ab.fireShield.energyCost;
-    final shieldStatus = snap.isFireShieldActive
-        ? '${snap.fireShieldRemaining.round()} HP • ${snap.fireShieldDurationRemaining.toStringAsFixed(0)}s'
-        : '${ab.fireShield.damagePerSecond.round()} DPS • ${ab.fireShield.absorbDamage.round()} HP';
+    final List<Widget> skillButtons;
+    if (isFireSet) {
+      // F1 Set: Fire Abilities
+      final shieldCost = ab.fireShield.energyCost;
+      final shieldStatus = snap.isFireShieldActive
+          ? '${snap.fireShieldRemaining.round()} HP • ${snap.fireShieldDurationRemaining.toStringAsFixed(0)}s'
+          : '${ab.fireShield.damagePerSecond.round()} DPS • ${ab.fireShield.absorbDamage.round()} HP';
 
-    // I: Fire Chakram
-    final chakramPhase = snap.controllableChakramPhase;
-    final chakramIsFreeControl =
-        chakramPhase == ChakramPhase.outbound ||
-        chakramPhase == ChakramPhase.hovering;
-    final chakramCost = chakramIsFreeControl ? 0.0 : ab.fireChakram.energyCost;
-    final String chakramStatus;
-    if (chakramPhase == ChakramPhase.outbound) {
-      chakramStatus = 'PRESS I: STOP (5s)';
-    } else if (chakramPhase == ChakramPhase.hovering) {
-      chakramStatus =
-          'RETURN (${snap.chakramHoverRemaining.toStringAsFixed(1)}s)';
-    } else if (snap.activeChakramCount > 0) {
-      chakramStatus = 'RETURNING • READY';
+      final chakramPhase = snap.controllableChakramPhase;
+      final chakramIsFreeControl =
+          chakramPhase == ChakramPhase.outbound ||
+          chakramPhase == ChakramPhase.hovering;
+      final chakramCost =
+          chakramIsFreeControl ? 0.0 : ab.fireChakram.energyCost;
+      final String chakramStatus;
+      if (chakramPhase == ChakramPhase.outbound) {
+        chakramStatus = 'PRESS I: STOP (5s)';
+      } else if (chakramPhase == ChakramPhase.hovering) {
+        chakramStatus =
+            'RETURN (${snap.chakramHoverRemaining.toStringAsFixed(1)}s)';
+      } else if (snap.activeChakramCount > 0) {
+        chakramStatus = 'RETURNING • READY';
+      } else {
+        chakramStatus = '${ab.fireChakram.damagePerSecond.round()} DPS';
+      }
+
+      final chainCost = ab.fireChain.energyCost;
+      final chainStatus = snap.fireSpiritActive
+          ? 'HERO + SPIRIT!'
+          : 'ROOT ${ab.fireChain.durationSeconds.toStringAsFixed(0)}s • ${ab.fireChain.damagePerSecond.round()} DPS';
+
+      final spiritCost =
+          snap.fireSpiritActive ? 0.0 : ab.fireSpirit.energyCost;
+      final spiritStatus = snap.fireSpiritActive
+          ? 'PRESS P: TELEPORT'
+          : '${ab.fireSpirit.damagePerSecond.round()} DPS • BLINK';
+
+      skillButtons = [
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireShield,
+          set: AbilitySetType.fire,
+          cost: shieldCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: shieldStatus,
+          isHighlighted: snap.isFireShieldActive,
+          accent: const Color(0xFFF97316),
+        ),
+        const SizedBox(width: 6),
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireChakram,
+          set: AbilitySetType.fire,
+          cost: chakramCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: chakramStatus,
+          isHighlighted: chakramIsFreeControl,
+          accent: const Color(0xFFFB923C),
+        ),
+        const SizedBox(width: 6),
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireChain,
+          set: AbilitySetType.fire,
+          cost: chainCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: chainStatus,
+          isHighlighted: snap.fireSpiritActive,
+          accent: const Color(0xFFEF4444),
+        ),
+        const SizedBox(width: 6),
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireSpirit,
+          set: AbilitySetType.fire,
+          cost: spiritCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: spiritStatus,
+          isHighlighted: snap.fireSpiritActive,
+          accent: const Color(0xFFFACC15),
+        ),
+      ];
     } else {
-      chakramStatus = '${ab.fireChakram.damagePerSecond.round()} DPS';
+      // F2 Set: Sonic Redline Abilities
+      final sonic = ab.sonicSet;
+
+      final dashStatus = snap.isSonicMoving
+          ? 'SONIC RUN • ${sonic.ultraSonicDash.holdEnergyCostPerSecond.toStringAsFixed(0)} EN/s'
+          : '+${sonic.ultraSonicDash.redEnergyGain.round()} RED • HOLD: ${sonic.ultraSonicDash.holdRunSpeedMultiplier.toStringAsFixed(1)}x RUN';
+
+      final clapStatus =
+          '+${sonic.ultraSonicClap.redEnergyGain.round()} RED • +${sonic.ultraSonicClap.damageTakenBonusPercent.round()}% DMG (${sonic.ultraSonicClap.durationSeconds.toStringAsFixed(0)}s)';
+
+      final armorStatus = snap.isKineticArmorActive
+          ? '${snap.kineticArmorDamageReductionPercent.round()}% DR • ${snap.kineticArmorDurationRemaining.toStringAsFixed(0)}s'
+          : 'UP TO ${sonic.kineticArmor.maxDamageReductionPercent.round()}% DR (${sonic.kineticArmor.durationSeconds.toStringAsFixed(0)}s)';
+
+      final ocReq = sonic.overcharge.minRedEnergyRequired;
+      final ocUnlocked =
+          !snap.isOverchargeActive && snap.heroRedEnergy + 1e-6 >= ocReq;
+      final String ocStatus;
+      if (snap.isOverchargeActive) {
+        ocStatus =
+            'ACTIVE • 2x SPD (${snap.overchargeDurationRemaining.toStringAsFixed(0)}s)';
+      } else if (ocUnlocked) {
+        ocStatus = 'READY! 2x SPD (${sonic.overcharge.durationSeconds.toStringAsFixed(0)}s)';
+      } else {
+        ocStatus = 'NEED ${ocReq.round()} RED';
+      }
+
+      skillButtons = [
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireShield,
+          set: AbilitySetType.sonic,
+          cost: sonic.ultraSonicDash.energyCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: dashStatus,
+          isHighlighted: snap.isSonicMoving,
+          accent: const Color(0xFF38BDF8),
+        ),
+        const SizedBox(width: 6),
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireChakram,
+          set: AbilitySetType.sonic,
+          cost: sonic.ultraSonicClap.energyCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: clapStatus,
+          isHighlighted: false,
+          accent: const Color(0xFF22D3EE),
+        ),
+        const SizedBox(width: 6),
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireChain,
+          set: AbilitySetType.sonic,
+          cost: sonic.kineticArmor.energyCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: armorStatus,
+          isHighlighted: snap.isKineticArmorActive,
+          accent: const Color(0xFF818CF8),
+        ),
+        const SizedBox(width: 6),
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireSpirit,
+          set: AbilitySetType.sonic,
+          cost: sonic.overcharge.energyCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: ocStatus,
+          isHighlighted: snap.isOverchargeActive || ocUnlocked,
+          isAvailable: ocUnlocked,
+          accent: const Color(0xFFEF4444),
+        ),
+      ];
     }
-
-    // O: Fire Chain
-    final chainCost = ab.fireChain.energyCost;
-    final chainStatus = snap.fireSpiritActive
-        ? 'HERO + SPIRIT!'
-        : 'ROOT ${ab.fireChain.durationSeconds.toStringAsFixed(0)}s • ${ab.fireChain.damagePerSecond.round()} DPS';
-
-    // P: Fire Spirit
-    final spiritCost = snap.fireSpiritActive ? 0.0 : ab.fireSpirit.energyCost;
-    final spiritStatus = snap.fireSpiritActive
-        ? 'PRESS P: TELEPORT'
-        : '${ab.fireSpirit.damagePerSecond.round()} DPS • BLINK';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: const Color(0xD90F131C),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF475569)),
+        border: Border.all(
+          color: isFireSet
+              ? const Color(0xFF475569)
+              : const Color(0xFF0284C7),
+        ),
       ),
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildAbilitySlotButton(
-              slot: AbilitySlot.fireShield,
-              cost: shieldCost,
-              currentEnergy: snap.heroEnergy,
-              statusText: shieldStatus,
-              isHighlighted: snap.isFireShieldActive,
-              accent: const Color(0xFFF97316),
+            _buildAbilitySetPill(
+              set: AbilitySetType.fire,
+              isActive: isFireSet,
+              canSwitch: canSwitchSet,
             ),
-            const SizedBox(width: 6),
-            _buildAbilitySlotButton(
-              slot: AbilitySlot.fireChakram,
-              cost: chakramCost,
-              currentEnergy: snap.heroEnergy,
-              statusText: chakramStatus,
-              isHighlighted: chakramIsFreeControl,
-              accent: const Color(0xFFFB923C),
+            const SizedBox(width: 4),
+            _buildAbilitySetPill(
+              set: AbilitySetType.sonic,
+              isActive: !isFireSet,
+              canSwitch: canSwitchSet,
             ),
-            const SizedBox(width: 6),
-            _buildAbilitySlotButton(
-              slot: AbilitySlot.fireChain,
-              cost: chainCost,
-              currentEnergy: snap.heroEnergy,
-              statusText: chainStatus,
-              isHighlighted: snap.fireSpiritActive,
-              accent: const Color(0xFFEF4444),
-            ),
-            const SizedBox(width: 6),
-            _buildAbilitySlotButton(
-              slot: AbilitySlot.fireSpirit,
-              cost: spiritCost,
-              currentEnergy: snap.heroEnergy,
-              statusText: spiritStatus,
-              isHighlighted: snap.fireSpiritActive,
-              accent: const Color(0xFFFACC15),
-            ),
+            const SizedBox(width: 8),
+            ...skillButtons,
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAbilitySetPill({
+    required AbilitySetType set,
+    required bool isActive,
+    required bool canSwitch,
+  }) {
+    final accent = set == AbilitySetType.fire
+        ? const Color(0xFFF97316)
+        : const Color(0xFF38BDF8);
+    return Tooltip(
+      message: canSwitch
+          ? 'Switch to ${set.label} set (${set.keyLabel})'
+          : 'Return to Training Room to switch ability sets',
+      child: InkWell(
+        canRequestFocus: false,
+        borderRadius: BorderRadius.circular(6),
+        onTap: () {
+          game.switchAbilitySet(set);
+          onRestoreGameFocus();
+        },
+        child: Opacity(
+          opacity: isActive || canSwitch ? 1.0 : 0.45,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+            decoration: BoxDecoration(
+              color: isActive
+                  ? accent.withValues(alpha: 0.28)
+                  : const Color(0xFF161B26),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: isActive ? accent : const Color(0xFF334155),
+                width: isActive ? 1.5 : 1.0,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  set.keyLabel,
+                  style: TextStyle(
+                    color: isActive ? Colors.white : const Color(0xFF94A3B8),
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                Text(
+                  set.label.toUpperCase(),
+                  style: TextStyle(
+                    color: isActive ? accent : const Color(0xFF64748B),
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1544,13 +1799,15 @@ class GameHudOverlay extends StatelessWidget {
 
   Widget _buildAbilitySlotButton({
     required AbilitySlot slot,
+    required AbilitySetType set,
     required double cost,
     required double currentEnergy,
     required String statusText,
     required bool isHighlighted,
     required Color accent,
+    bool isAvailable = true,
   }) {
-    final canAfford = cost <= 0 || currentEnergy + 1e-6 >= cost;
+    final canAfford = isAvailable && (cost <= 0 || currentEnergy + 1e-6 >= cost);
     final costLabel = cost <= 0 ? 'FREE' : '${cost.round()} EN';
 
     return InkWell(
@@ -1572,7 +1829,9 @@ class GameHudOverlay extends StatelessWidget {
             border: Border.all(
               color: isHighlighted
                   ? const Color(0xFFFDE047)
-                  : (canAfford ? accent.withValues(alpha: 0.75) : const Color(0xFF334155)),
+                  : (canAfford
+                        ? accent.withValues(alpha: 0.75)
+                        : const Color(0xFF334155)),
               width: isHighlighted ? 1.6 : 1.0,
             ),
           ),
@@ -1584,7 +1843,7 @@ class GameHudOverlay extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '[${slot.keyLabel}] ${slot.label}',
+                    '[${slot.keyLabel}] ${slot.labelForSet(set)}',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 11.2,

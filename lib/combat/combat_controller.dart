@@ -243,7 +243,16 @@ class HeroCombatController {
 
   /// 0 = 1st attack (base speed), 1 = 2nd attack in combo, 2 = 3rd attack in combo, etc.
   int comboCount = 0;
+  double _externalAttackSpeedMultiplier = 1.0;
+  double get externalAttackSpeedMultiplier => _externalAttackSpeedMultiplier;
   double speedMultiplier = 1.0;
+
+  void setExternalAttackSpeedMultiplier(double mult) {
+    final clamped = mult.clamp(0.2, 10.0);
+    if ((clamped - _externalAttackSpeedMultiplier).abs() < 1e-6) return;
+    _externalAttackSpeedMultiplier = clamped;
+    speedMultiplier = _computeSpeedMultiplier(comboCount);
+  }
 
   double phaseElapsed = 0.0;
   double phaseDuration = 0.0;
@@ -412,7 +421,7 @@ class HeroCombatController {
     if (comboCount > 0) {
       speedMultiplier = _computeSpeedMultiplier(comboCount);
     } else {
-      speedMultiplier = 1.0;
+      speedMultiplier = _computeSpeedMultiplier(0);
     }
   }
 
@@ -423,7 +432,7 @@ class HeroCombatController {
     _bufferedAttacks.clear();
     activeSwing = null;
     comboCount = 0;
-    speedMultiplier = 1.0;
+    speedMultiplier = _computeSpeedMultiplier(0);
     phaseElapsed = 0.0;
     phaseDuration = 0.0;
     currentAttackDealtDamage = false;
@@ -594,7 +603,7 @@ class HeroCombatController {
       // If a predefined weapon combo starts with `kind`, `_comboSequenceBuffer` begins at `[kind]`;
       // otherwise `kind` simply lands as a normal attack and can only combo via the Hit window.
       comboCount = 0;
-      speedMultiplier = 1.0;
+      speedMultiplier = _computeSpeedMultiplier(0);
       _queuedNextAttack = null;
       _bufferedAttacks.clear();
       _comboSequenceBuffer.clear();
@@ -657,7 +666,7 @@ class HeroCombatController {
     _queuedNextAttack = null;
     if (queued == null) {
       comboCount = 0;
-      speedMultiplier = 1.0;
+      speedMultiplier = _computeSpeedMultiplier(0);
       _comboSequenceBuffer.clear();
       _earlyComboUsedInChain = false;
       _dropComboAfterBuffer = false;
@@ -673,7 +682,7 @@ class HeroCombatController {
 
     if (!queued.isCombo) {
       comboCount = 0;
-      speedMultiplier = 1.0;
+      speedMultiplier = _computeSpeedMultiplier(0);
     }
     Direction8? startDashDir = queued.dashDirection;
     double? startAimAngle = queued.aimAngleRadians;
@@ -784,7 +793,7 @@ class HeroCombatController {
 
     if (phase == AttackPhase.idle) {
       comboCount = 0;
-      speedMultiplier = 1.0;
+      speedMultiplier = _computeSpeedMultiplier(0);
       _bufferedAttacks.clear();
       _startSwing(
         kind: kind,
@@ -846,7 +855,7 @@ class HeroCombatController {
         // Combo already dropped because the player pressed early before Hit.
         // Queue a fresh non-combo Attack #1 at normal speed after Return finishes.
         comboCount = 0;
-        speedMultiplier = 1.0;
+        speedMultiplier = _computeSpeedMultiplier(0);
         _comboSequenceBuffer.clear();
         _bufferedAttacks.clear();
         _queuedNextAttack = QueuedAttack(
@@ -928,7 +937,7 @@ class HeroCombatController {
         overrideKind: kind,
       );
       comboCount = 0;
-      speedMultiplier = 1.0;
+      speedMultiplier = _computeSpeedMultiplier(0);
       _bufferedAttacks.clear();
       _comboSequenceBuffer.clear();
       _startSwing(
@@ -946,7 +955,7 @@ class HeroCombatController {
   void _dropComboImmediately() {
     final progress = phaseProgress;
     comboCount = 0;
-    speedMultiplier = 1.0;
+    speedMultiplier = _computeSpeedMultiplier(0);
     _comboSequenceBuffer.clear();
     _earlyComboUsedInChain = false;
     _dropComboAfterBuffer = false;
@@ -955,10 +964,10 @@ class HeroCombatController {
     final currentAtkCfg = _config
         .weaponFor(activeWeapon)
         .attackFor(currentAttackKind);
-    currentBackDuration = currentAtkCfg.backSwing;
-    currentForwardDuration = currentAtkCfg.forwardSwing;
-    currentHitDuration = currentAtkCfg.hit;
-    currentReturnDuration = currentAtkCfg.returnPhase;
+    currentBackDuration = currentAtkCfg.backSwing / speedMultiplier;
+    currentForwardDuration = currentAtkCfg.forwardSwing / speedMultiplier;
+    currentHitDuration = currentAtkCfg.hit / speedMultiplier;
+    currentReturnDuration = currentAtkCfg.returnPhase / speedMultiplier;
 
     switch (phase) {
       case AttackPhase.idle:
@@ -1123,7 +1132,7 @@ class HeroCombatController {
             );
           }
           comboCount = 0;
-          speedMultiplier = 1.0;
+          speedMultiplier = _computeSpeedMultiplier(0);
           _comboSequenceBuffer.clear();
           final currentAtkCfg = _config
               .weaponFor(activeWeapon)
@@ -1213,9 +1222,7 @@ class HeroCombatController {
     final weaponCfg = _config.weaponFor(activeWeapon);
     final atkCfg = weaponCfg.attackFor(kind);
 
-    speedMultiplier = comboCount > 0
-        ? _computeSpeedMultiplier(comboCount)
-        : 1.0;
+    speedMultiplier = _computeSpeedMultiplier(comboCount);
 
     currentBackDuration = atkCfg.backSwing / speedMultiplier;
     currentForwardDuration = atkCfg.forwardSwing / speedMultiplier;
@@ -1415,10 +1422,13 @@ class HeroCombatController {
   }
 
   double _computeSpeedMultiplier(int combo) {
-    if (combo <= 0) return 1.0;
-    final base = 1.0 + _config.combo.speedRate;
-    // Cap at 12x speed just to prevent sub-millisecond floating point issues on 50+ hit combos
-    return math.min(12.0, math.pow(base, combo).toDouble());
+    final comboMult = combo <= 0
+        ? 1.0
+        : math.min(
+            12.0,
+            math.pow(1.0 + _config.combo.speedRate, combo).toDouble(),
+          );
+    return math.min(24.0, comboMult * _externalAttackSpeedMultiplier);
   }
 
   /// Maps the current attack phase + progress onto the 15-frame (0..14) Knight spritesheet!

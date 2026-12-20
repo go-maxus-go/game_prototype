@@ -38,12 +38,17 @@ class DummyMonster extends CombatTarget {
   double _burnVisualTimer = 0.0;
   double _fireDmgPopupAccum = 0.0;
   double _fireDmgPopupCooldown = 0.0;
+  double _disorientTimer = 0.0;
+  double _disorientDamageMult = 1.0;
   Vector2 _visualShakeOffset = Vector2.zero();
   double _animTime = 0.0;
   String _cachedLabelText = '';
   TextPainter? _cachedLabelPainter;
 
   bool get isFireChained => _fireChainTimer > 0.0;
+  bool get isDisoriented => _disorientTimer > 0.0;
+  double get effectiveDamageTakenMultiplier =>
+      _disorientTimer > 0.0 ? _disorientDamageMult : 1.0;
 
   static final ui.Paint _ringPaint = ui.Paint()
     ..style = ui.PaintingStyle.stroke
@@ -93,6 +98,16 @@ class DummyMonster extends CombatTarget {
     );
   static final ui.Paint _flameVfxPaint = ui.Paint()
     ..filterQuality = ui.FilterQuality.low;
+  static final ui.Paint _disorientPaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none
+    ..colorFilter = const ui.ColorFilter.mode(
+      Color(0x4438BDF8),
+      ui.BlendMode.srcATop,
+    );
+  static final ui.Paint _disorientRingPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 2.4
+    ..color = const Color(0xDD38BDF8);
 
   // Rolling 4-second DPS meter for training feedback
   final List<(double timestamp, double dmg)> _recentHits = [];
@@ -131,10 +146,11 @@ class DummyMonster extends CombatTarget {
     required bool isSpecial,
   }) {
     markHitBySwing(swingId);
-    _hp = math.max(1.0, _hp - damage);
+    final amplifiedDamage = damage * effectiveDamageTakenMultiplier;
+    _hp = math.max(1.0, _hp - amplifiedDamage);
     _timeSinceLastHit = 0.0;
     _hitFlashTimer = 0.14;
-    _recentHits.add((totalClock, damage));
+    _recentHits.add((totalClock, amplifiedDamage));
 
     if (stunSeconds > 0) {
       _stunTimer = math.max(_stunTimer, stunSeconds);
@@ -162,9 +178,15 @@ class DummyMonster extends CombatTarget {
       parentWorld.add(
         FloatingTextComponent(
           worldPos: position + Vector2((swingId % 3 - 1) * 14.0, -72),
-          text: '-${damage.toStringAsFixed(0)}',
-          color: isSpecial ? const Color(0xFFFDE047) : const Color(0xFFF8FAFC),
-          fontSize: isSpecial ? 19.0 : 15.0,
+          text: isDisoriented
+              ? '-${amplifiedDamage.toStringAsFixed(0)}!'
+              : '-${amplifiedDamage.toStringAsFixed(0)}',
+          color: isDisoriented
+              ? const Color(0xFF38BDF8)
+              : (isSpecial
+                    ? const Color(0xFFFDE047)
+                    : const Color(0xFFF8FAFC)),
+          fontSize: (isSpecial || isDisoriented) ? 19.0 : 15.0,
         ),
       );
       if (stunSeconds > 0) {
@@ -192,13 +214,14 @@ class DummyMonster extends CombatTarget {
   @override
   void receiveContinuousDamage(double damage, {bool isFire = true}) {
     if (damage <= 0) return;
-    _hp = math.max(1.0, _hp - damage);
+    final amplifiedDamage = damage * effectiveDamageTakenMultiplier;
+    _hp = math.max(1.0, _hp - amplifiedDamage);
     _timeSinceLastHit = 0.0;
     if (isFire) {
       _burnVisualTimer = math.max(_burnVisualTimer, 0.22);
     }
-    _recentHits.add((totalClock, damage));
-    _fireDmgPopupAccum += damage;
+    _recentHits.add((totalClock, amplifiedDamage));
+    _fireDmgPopupAccum += amplifiedDamage;
     if (_fireDmgPopupCooldown <= 0.0 && _fireDmgPopupAccum >= 1.0) {
       _flushFireDamagePopup();
     }
@@ -246,6 +269,47 @@ class DummyMonster extends CombatTarget {
   }
 
   @override
+  void applyDisorient({
+    required double durationSeconds,
+    required double damageTakenMultiplier,
+  }) {
+    if (durationSeconds <= 0) return;
+    final wasDisoriented = _disorientTimer > 0.0;
+    _disorientTimer = math.max(_disorientTimer, durationSeconds);
+    _disorientDamageMult = math.max(
+      _disorientDamageMult,
+      damageTakenMultiplier,
+    );
+    if (!wasDisoriented) {
+      final bonusPct = ((_disorientDamageMult - 1.0) * 100.0).round();
+      parent?.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2(0, -98),
+          text: 'DISORIENTED (+$bonusPct% DMG)',
+          color: const Color(0xFF38BDF8),
+          fontSize: 13.5,
+        ),
+      );
+    }
+  }
+
+  @override
+  void applyPushback(Vector2 knockbackVector) {
+    if (knockbackVector.length2 <= 1.0) return;
+    _visualShakeOffset = knockbackVector.normalized() * 16.0;
+    _hitFlashTimer = math.max(_hitFlashTimer, 0.10);
+    parent?.add(
+      FloatingTextComponent(
+        worldPos: position + Vector2(0, -94),
+        text: 'SONIC BUMP!',
+        color: const Color(0xFF67E8F9),
+        fontSize: 12.5,
+        duration: 0.55,
+      ),
+    );
+  }
+
+  @override
   void update(double dt) {
     super.update(dt);
     totalClock += dt;
@@ -276,6 +340,12 @@ class DummyMonster extends CombatTarget {
       if (_fireChainTimer <= 0.0) {
         _fireChainDps = 0.0;
         _fireChainAnchor = null;
+      }
+    }
+    if (_disorientTimer > 0) {
+      _disorientTimer = math.max(0.0, _disorientTimer - dt);
+      if (_disorientTimer <= 0.0) {
+        _disorientDamageMult = 1.0;
       }
     }
 
@@ -378,7 +448,11 @@ class DummyMonster extends CombatTarget {
         ? _hitFlashPaint
         : (_stunTimer > 0
               ? _stunPaint
-              : (_burnVisualTimer > 0 ? _burnSpritePaint : _baseSpritePaint));
+              : (_burnVisualTimer > 0
+                    ? _burnSpritePaint
+                    : (_disorientTimer > 0
+                          ? _disorientPaint
+                          : _baseSpritePaint)));
     canvas.drawImageRect(sprites.treantSheet, src, dst, paint);
 
     if (_burnVisualTimer > 0 && sprites.isLoaded) {
@@ -403,6 +477,26 @@ class DummyMonster extends CombatTarget {
           _starPaint,
         );
       }
+    }
+
+    if (_disorientTimer > 0) {
+      final wobble = math.sin(totalClock * 12.0) * 3.5;
+      canvas.drawOval(
+        ui.Rect.fromCenter(
+          center: ui.Offset(wobble, -92.0),
+          width: 40.0,
+          height: 12.0,
+        ),
+        _disorientRingPaint,
+      );
+      canvas.drawOval(
+        ui.Rect.fromCenter(
+          center: ui.Offset(-wobble, -96.0),
+          width: 26.0,
+          height: 8.0,
+        ),
+        _disorientRingPaint,
+      );
     }
 
     // Overhead HP bar + 3-second regen countdown bar

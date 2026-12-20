@@ -81,10 +81,18 @@ class EnemyMonster extends CombatTarget {
   double _fireDmgPopupAccum = 0.0;
   double _fireDmgPopupCooldown = 0.0;
 
+  // Ultra Sonic Clap Disorient state (rooted, can still attack, +50% incoming dmg)
+  double _disorientTimer = 0.0;
+  double _disorientDamageMult = 1.0;
+
   Vector2 _knockbackVelocity = Vector2.zero();
 
   bool get isFireChained => _fireChainTimer > 0.0;
   double get fireChainRemaining => _fireChainTimer;
+  bool get isDisoriented => _disorientTimer > 0.0;
+  double get disorientRemaining => _disorientTimer;
+  double get effectiveDamageTakenMultiplier =>
+      _disorientTimer > 0.0 ? _disorientDamageMult : 1.0;
   double get effectiveAttackSpeedMultiplier =>
       _fireChainTimer > 0.0 ? _fireChainAttackSpeedMult : 1.0;
   double get hp => _hp;
@@ -149,6 +157,16 @@ class EnemyMonster extends CombatTarget {
     );
   static final ui.Paint _flameVfxPaint = ui.Paint()
     ..filterQuality = ui.FilterQuality.low;
+  static final ui.Paint _disorientSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none
+    ..colorFilter = const ui.ColorFilter.mode(
+      ui.Color(0x4438BDF8),
+      ui.BlendMode.srcATop,
+    );
+  static final ui.Paint _disorientRingPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 2.4
+    ..color = const ui.Color(0xDD38BDF8);
 
   @override
   bool get isTargetAlive => !_dead && _hp > 0;
@@ -215,7 +233,8 @@ class EnemyMonster extends CombatTarget {
   }) {
     if (_dead) return;
     markHitBySwing(swingId);
-    _hp -= damage;
+    final amplifiedDamage = damage * effectiveDamageTakenMultiplier;
+    _hp -= amplifiedDamage;
     _hitFlashTimer = 0.14;
 
     if (stunSeconds > 0) {
@@ -243,11 +262,15 @@ class EnemyMonster extends CombatTarget {
       parentWorld.add(
         FloatingTextComponent(
           worldPos: position + Vector2((swingId % 3 - 1) * 10.0, -64),
-          text: '-${damage.toStringAsFixed(0)}',
-          color: isSpecial
-              ? const ui.Color(0xFFFDE047)
-              : const ui.Color(0xFFF8FAFC),
-          fontSize: isSpecial ? 18.0 : 14.5,
+          text: isDisoriented
+              ? '-${amplifiedDamage.toStringAsFixed(0)}!'
+              : '-${amplifiedDamage.toStringAsFixed(0)}',
+          color: isDisoriented
+              ? const ui.Color(0xFF38BDF8)
+              : (isSpecial
+                    ? const ui.Color(0xFFFDE047)
+                    : const ui.Color(0xFFF8FAFC)),
+          fontSize: (isSpecial || isDisoriented) ? 18.0 : 14.5,
         ),
       );
       if (stunSeconds > 0 && _hp > 0) {
@@ -270,11 +293,12 @@ class EnemyMonster extends CombatTarget {
   @override
   void receiveContinuousDamage(double damage, {bool isFire = true}) {
     if (_dead || damage <= 0) return;
-    _hp -= damage;
+    final amplifiedDamage = damage * effectiveDamageTakenMultiplier;
+    _hp -= amplifiedDamage;
     if (isFire) {
       _burnVisualTimer = math.max(_burnVisualTimer, 0.22);
     }
-    _fireDmgPopupAccum += damage;
+    _fireDmgPopupAccum += amplifiedDamage;
     if (_fireDmgPopupCooldown <= 0.0 && _fireDmgPopupAccum >= 1.0) {
       _flushFireDamagePopup();
     }
@@ -332,6 +356,39 @@ class EnemyMonster extends CombatTarget {
     }
   }
 
+  @override
+  void applyDisorient({
+    required double durationSeconds,
+    required double damageTakenMultiplier,
+  }) {
+    if (_dead || durationSeconds <= 0) return;
+    final wasDisoriented = _disorientTimer > 0.0;
+    _disorientTimer = math.max(_disorientTimer, durationSeconds);
+    _disorientDamageMult = math.max(
+      _disorientDamageMult,
+      damageTakenMultiplier,
+    );
+    if (!wasDisoriented) {
+      final bonusPct = ((_disorientDamageMult - 1.0) * 100.0).round();
+      parent?.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2(0, -88),
+          text: 'DISORIENTED (+$bonusPct% DMG)',
+          color: const ui.Color(0xFF38BDF8),
+          fontSize: 12.5,
+          duration: 0.80,
+        ),
+      );
+    }
+  }
+
+  @override
+  void applyPushback(Vector2 knockbackVector) {
+    if (_dead || knockbackVector.length2 <= 1.0) return;
+    _knockbackVelocity = knockbackVector * 7.5;
+    _hitFlashTimer = math.max(_hitFlashTimer, 0.10);
+  }
+
   void _die() {
     if (_dead) return;
     _dead = true;
@@ -370,6 +427,8 @@ class EnemyMonster extends CombatTarget {
 
     // Apply Fire Chain DoT & root timer
     final bool rootedByChain = _fireChainTimer > 0.0;
+    final bool rootedByDisorient = _disorientTimer > 0.0;
+    final bool cannotMove = rootedByChain || rootedByDisorient;
     final double attackDt = rootedByChain
         ? dt * _fireChainAttackSpeedMult
         : dt;
@@ -382,6 +441,12 @@ class EnemyMonster extends CombatTarget {
         _fireChainDps = 0.0;
         _fireChainAttackSpeedMult = 1.0;
         _fireChainAnchor = null;
+      }
+    }
+    if (rootedByDisorient) {
+      _disorientTimer = math.max(0.0, _disorientTimer - dt);
+      if (_disorientTimer <= 0.0) {
+        _disorientDamageMult = 1.0;
       }
     }
 
@@ -420,7 +485,7 @@ class EnemyMonster extends CombatTarget {
           _state = _MonsterState.windup;
           _stateTimer = _windupDuration;
           _attackAngle = math.atan2(toHeroY, toHeroX);
-        } else if (!rootedByChain) {
+        } else if (!cannotMove) {
           _moveTowardHero(toHeroX, toHeroY, distToHero, dt);
         }
 
@@ -450,7 +515,7 @@ class EnemyMonster extends CombatTarget {
 
       case _MonsterState.cooldown:
         _stateTimer -= attackDt;
-        if (!rootedByChain &&
+        if (!cannotMove &&
             archetype == MonsterArchetype.ranged &&
             distToHero < atkRange * 0.45) {
           final inv = distToHero > 0.01 ? 1.0 / distToHero : 0.0;
@@ -616,6 +681,8 @@ class EnemyMonster extends CombatTarget {
       spritePaint = _stunSpritePaint;
     } else if (_burnVisualTimer > 0) {
       spritePaint = _burnSpritePaint;
+    } else if (_disorientTimer > 0) {
+      spritePaint = _disorientSpritePaint;
     } else if (_state == _MonsterState.windup) {
       spritePaint = _windupSpritePaint;
     } else {
@@ -655,6 +722,26 @@ class EnemyMonster extends CombatTarget {
           _starPaint,
         );
       }
+    }
+
+    if (_disorientTimer > 0) {
+      final wobble = math.sin(_animClock * 12.0) * 3.0;
+      canvas.drawOval(
+        ui.Rect.fromCenter(
+          center: ui.Offset(wobble, -82.0),
+          width: 34.0,
+          height: 11.0,
+        ),
+        _disorientRingPaint,
+      );
+      canvas.drawOval(
+        ui.Rect.fromCenter(
+          center: ui.Offset(-wobble, -86.0),
+          width: 22.0,
+          height: 7.0,
+        ),
+        _disorientRingPaint,
+      );
     }
 
     // Overhead HP bar

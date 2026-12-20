@@ -60,6 +60,11 @@ class _MockCombatTarget extends CombatTarget {
   double lastChainDps = 0.0;
   double lastChainAttackSpeedMult = 1.0;
   Vector2? lastChainAnchor;
+  int disorientCount = 0;
+  double lastDisorientDuration = 0.0;
+  double lastDisorientDamageMult = 1.0;
+  int pushbackCount = 0;
+  Vector2 lastPushback = Vector2.zero();
 
   @override
   bool get isTargetAlive => true;
@@ -94,6 +99,22 @@ class _MockCombatTarget extends CombatTarget {
     lastChainDps = damagePerSecond;
     lastChainAttackSpeedMult = attackSpeedMultiplier;
     lastChainAnchor = anchorPos.clone();
+  }
+
+  @override
+  void applyDisorient({
+    required double durationSeconds,
+    required double damageTakenMultiplier,
+  }) {
+    disorientCount += 1;
+    lastDisorientDuration = durationSeconds;
+    lastDisorientDamageMult = damageTakenMultiplier;
+  }
+
+  @override
+  void applyPushback(Vector2 knockbackVector) {
+    pushbackCount += 1;
+    lastPushback = knockbackVector.clone();
   }
 }
 
@@ -3371,6 +3392,416 @@ void main() {
       circle.update(0.05);
       circle.render(canvas);
       recorder.endRecording().dispose();
+    });
+  });
+
+  group('F1/F2 Ability Sets & Sonic Redline Abilities', () {
+    CombatPrototypeGame buildSonicTestGame({
+      GameConfig? config,
+      List<CombatTarget> targets = const [],
+      RoomType room = RoomType.training,
+    }) {
+      final cfg = config ?? GameConfig.defaults();
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: room,
+        arenaWidth: 3200,
+        arenaHeight: 2000,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      game.sprites = sprites;
+      game.combat = HeroCombatController(config: cfg);
+      game.movement = HeroMovementController(config: cfg);
+      game.hero = HeroComponent(
+        startPos: Vector2(400, 400),
+        sprites: sprites,
+        combat: game.combat,
+        movement: game.movement,
+        configGetter: () => game.config,
+        arenaGetter: () => arena,
+        targetsGetter: () => targets,
+        onHeroDied: () {},
+      );
+      game.currentRoom = room;
+      game.isReady = true;
+      return game;
+    }
+
+    test('F1/F2 switches sets in Training Room, is locked in Battle Pit, and F1 has no red energy', () {
+      final game = buildSonicTestGame(room: RoomType.training);
+      expect(game.hero.activeAbilitySet, AbilitySetType.fire);
+      expect(game.hero.hasRedEnergy, isFalse);
+
+      const f2Down = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.f2,
+        logicalKey: LogicalKeyboardKey.f2,
+        timeStamp: Duration(milliseconds: 100),
+      );
+      const f1Down = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.f1,
+        logicalKey: LogicalKeyboardKey.f1,
+        timeStamp: Duration(milliseconds: 200),
+      );
+
+      // Switch to F2 in Training Room
+      game.onKeyEvent(f2Down, {LogicalKeyboardKey.f2});
+      expect(game.hero.activeAbilitySet, AbilitySetType.sonic);
+      expect(game.hero.hasRedEnergy, isTrue);
+      expect(game.hero.redEnergy, 0.0);
+
+      // Build some red energy, then enter Battle Pit -> F1 switch must be blocked!
+      game.hero.addRedEnergy(40.0);
+      game.currentRoom = RoomType.battle;
+      expect(game.switchAbilitySet(AbilitySetType.fire), isFalse);
+      expect(game.hero.activeAbilitySet, AbilitySetType.sonic);
+
+      // Return to Training Room -> F1 switch succeeds and clears red energy
+      game.currentRoom = RoomType.training;
+      game.onKeyEvent(f1Down, {LogicalKeyboardKey.f1});
+      expect(game.hero.activeAbilitySet, AbilitySetType.fire);
+      expect(game.hero.hasRedEnergy, isFalse);
+      expect(game.hero.redEnergy, 0.0);
+    });
+
+    test('Red energy decays at 0.1/s and overflows into normal energy when full', () {
+      final game = buildSonicTestGame();
+      game.switchAbilitySet(AbilitySetType.sonic);
+
+      game.hero.addRedEnergy(10.0);
+      expect(game.hero.redEnergy, closeTo(10.0, 1e-6));
+
+      // Decay 10 seconds -> -1.0 red energy (0.1/s)
+      for (var i = 0; i < 200; i++) {
+        game.hero.stepHero(0.05, heldWasd: null);
+      }
+      expect(game.hero.redEnergy, closeTo(9.0, 1e-3));
+
+      // Overflow conversion: at 98 red and 50 normal energy, adding +6 red -> 100 red and 54 normal!
+      game.hero.redEnergy = 98.0;
+      game.hero.energy = 50.0;
+      game.hero.addRedEnergy(6.0);
+      expect(game.hero.redEnergy, closeTo(100.0, 1e-6));
+      expect(game.hero.energy, closeTo(54.0, 1e-6));
+    });
+
+    test('F2 U (Ultra Sonic Dash): 1.5x distance at 5x speed, +2 red, bump pushback, slow-turn hold run (2.5x run, 1 EN/s), and Kinetic Armor bump synergy', () {
+      final cfg = GameConfig.defaults();
+      final enemy1 = _MockCombatTarget(position: Vector2(510, 400), bodyRadius: 24.0);
+      final enemy2 = _MockCombatTarget(position: Vector2(610, 400), bodyRadius: 24.0);
+      final game = buildSonicTestGame(config: cfg, targets: [enemy1, enemy2]);
+      game.switchAbilitySet(AbilitySetType.sonic);
+      game.movement.facing = Direction8.east;
+      game.combat.facing = Direction8.east;
+
+      // Activate Kinetic Armor (O: 30 energy) so bumping enemies gives +1 extra red each!
+      expect(game.useKineticArmor(), isTrue);
+      expect(game.hero.energy, closeTo(70.0, 1e-6));
+
+      // Cast U (10 energy, +2 red) and hold U
+      final startX = game.hero.position.x;
+      expect(game.useUltraSonicDash(holdU: true), isTrue);
+      expect(game.hero.energy, closeTo(60.0, 1e-6));
+      expect(game.hero.redEnergy, closeTo(2.0, 1e-6));
+      expect(game.hero.isSonicDashing, isTrue);
+
+      // Ultra sonic dash covers 1.5 * 165 = 247.5px at 5x dash speed (4125 px/s -> 0.06s!)
+      for (var i = 0; i < 6; i++) {
+        game.hero.stepHero(0.01, heldWasd: null, holdSonicU: true);
+      }
+      expect(game.hero.position.x - startX, closeTo(247.5, 1.5));
+      expect(game.hero.isSonicDashing, isFalse);
+      expect(game.hero.isSonicRunning, isTrue);
+
+      // Both enemies along the path were pushed back, and Kinetic Armor gave +1 red for EACH (+2 extra)!
+      expect(enemy1.pushbackCount, 1);
+      expect(enemy2.pushbackCount, 1);
+      expect(game.hero.redEnergy, closeTo(4.0, 0.05));
+
+      // Hold U for 1.0s while steering South -> slow drift-like rotation (135 deg/s),
+      // moving at 2.5x runSpeed (825 px/s) and consuming 1 energy/s!
+      final energyBeforeHold = game.hero.energy;
+      final angleBeforeTurn = game.hero.sonicAngleRadians;
+      double totalHoldDist = 0.0;
+      for (var i = 0; i < 20; i++) {
+        final prev = game.hero.position.clone();
+        game.hero.stepHero(0.05, heldWasd: Direction8.south, holdSonicU: true);
+        totalHoldDist += game.hero.position.distanceTo(prev);
+      }
+      expect(totalHoldDist, closeTo(cfg.hero.runSpeed * 2.5 * 1.0, 4.0));
+      expect(energyBeforeHold - game.hero.energy, closeTo(1.0, 0.05));
+      // Turned slowly toward south (after 0.2s it would only be 27°, after 1.0s it reached 90°)
+      expect(angleBeforeTurn, closeTo(0.0, 1e-5));
+      expect(game.hero.sonicAngleRadians, closeTo(math.pi * 0.5, 0.05));
+
+      // Verify slow turning (0.2s holding East from South turns ~27 deg, NOT instant 90 deg!)
+      game.hero.stepHero(0.20, heldWasd: Direction8.east, holdSonicU: true);
+      final turnedDeg =
+          ((math.pi * 0.5) - game.hero.sonicAngleRadians) * (180.0 / math.pi);
+      expect(turnedDeg, closeTo(27.0, 2.0));
+
+      // Releasing U stops sonic run immediately
+      game.hero.stepHero(0.05, heldWasd: null, holdSonicU: false);
+      expect(game.hero.isSonicRunning, isFalse);
+    });
+
+    test('F2 I (Ultra Sonic Clap): 20 energy, +4 red, spear radius disorient (4s root, can still attack, +50% damage taken)', () {
+      final cfg = GameConfig.defaults();
+      final sprites = SpriteBank(Images());
+      final arena = RoomArena(
+        roomType: RoomType.battle,
+        arenaWidth: 2400,
+        arenaHeight: 1600,
+        sprites: sprites,
+        obstacles: const [],
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+      );
+      var heroHits = 0;
+      final monsters = <EnemyMonster>[];
+      final game = CombatPrototypeGame(
+        initialConfig: cfg,
+        initialYamlSource: cfg.toYamlString(),
+      );
+      game.sprites = sprites;
+      game.combat = HeroCombatController(config: cfg);
+      game.movement = HeroMovementController(config: cfg);
+      game.hero = HeroComponent(
+        startPos: Vector2(400, 400),
+        sprites: sprites,
+        combat: game.combat,
+        movement: game.movement,
+        configGetter: () => game.config,
+        arenaGetter: () => arena,
+        targetsGetter: () => monsters,
+        onHeroDied: () {},
+      );
+      game.currentRoom = RoomType.training;
+      game.isReady = true;
+      game.switchAbilitySet(AbilitySetType.sonic);
+
+      // Monster in spear range (165) but outside melee attack range (58)
+      final rootedMonster = EnemyMonster(
+        archetype: MonsterArchetype.melee,
+        spawnPos: Vector2(540, 400), // dist 140 <= spear.range 165
+        sprites: sprites,
+        arena: arena,
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+        configGetter: () => cfg,
+        cameraWidthGetter: () => 1280.0,
+        heroPosGetter: () => game.hero.position,
+        heroRadiusGetter: () => game.hero.hitboxRadius,
+        siblingsGetter: () => monsters,
+        onDamageHero: (_) => heroHits += 1,
+        onKilled: (_) {},
+        hpMultiplier: 5.0,
+        damageMultiplier: 1.0,
+        speedMultiplier: 1.0,
+        tierNumber: 1,
+      );
+      // Monster right next to hero (can attack while disoriented!)
+      final closeMonster = EnemyMonster(
+        archetype: MonsterArchetype.melee,
+        spawnPos: Vector2(440, 400),
+        sprites: sprites,
+        arena: arena,
+        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+        configGetter: () => cfg,
+        cameraWidthGetter: () => 1280.0,
+        heroPosGetter: () => game.hero.position,
+        heroRadiusGetter: () => game.hero.hitboxRadius,
+        siblingsGetter: () => monsters,
+        onDamageHero: (_) => heroHits += 1,
+        onKilled: (_) {},
+        hpMultiplier: 5.0,
+        damageMultiplier: 1.0,
+        speedMultiplier: 1.0,
+        tierNumber: 1,
+      );
+      monsters.addAll([rootedMonster, closeMonster]);
+
+      // Cast I (Ultra Sonic Clap)
+      expect(game.useUltraSonicClap(), isTrue);
+      expect(game.hero.energy, closeTo(80.0, 1e-6));
+      expect(game.hero.redEnergy, closeTo(4.0, 1e-6));
+      expect(rootedMonster.isDisoriented, isTrue);
+      expect(rootedMonster.disorientRemaining, closeTo(4.0, 1e-5));
+      expect(rootedMonster.effectiveDamageTakenMultiplier, closeTo(1.5, 1e-6));
+
+      // Hit disoriented monster for 40 base damage -> receives 60 (+50%)!
+      final hpBefore = rootedMonster.hp;
+      rootedMonster.receiveAttackHit(
+        swingId: 1,
+        damage: 40.0,
+        stunSeconds: 0.0,
+        knockbackVector: Vector2.zero(),
+        isSpecial: false,
+      );
+      expect(hpBefore - rootedMonster.hp, closeTo(60.0, 1e-5));
+
+      // Update 0.6s: rootedMonster cannot move, while closeMonster CAN still attack in range!
+      final rootedPosBefore = rootedMonster.position.clone();
+      for (var i = 0; i < 12; i++) {
+        rootedMonster.update(0.05);
+        closeMonster.update(0.05);
+      }
+      expect(rootedMonster.position.distanceTo(rootedPosBefore), closeTo(0.0, 1e-6));
+      expect(heroHits, 1);
+    });
+
+    test('F2 O (Kinetic Armor) & P (Overcharge): DR = red*80%, +1 red on hit, P requires >=95 red, 2x move/attack speed for 30s, locks red at 100, overflow to energy, resets red to 0 on expiry', () {
+      final cfg = GameConfig.defaults();
+      final game = buildSonicTestGame(config: cfg);
+      game.switchAbilitySet(AbilitySetType.sonic);
+
+      // Kinetic Armor at 50 redline -> 40% damage reduction!
+      game.hero.redEnergy = 50.0;
+      expect(game.useKineticArmor(), isTrue);
+      expect(game.hero.isKineticArmorActive, isTrue);
+      expect(game.hero.kineticArmorDamageReductionFraction, closeTo(0.40, 1e-6));
+
+      // Take 100 incoming damage -> reduced by 40% -> takes 60 HP, gains +1 red (51)
+      game.hero.takeDamage(100.0);
+      expect(game.hero.hp, closeTo(190.0, 1e-6));
+      expect(game.hero.redEnergy, closeTo(51.0, 1e-6));
+
+      // Overcharge blocked below 95 red energy
+      game.hero.redEnergy = 94.0;
+      game.hero.energy = 100.0;
+      expect(game.useOvercharge(), isFalse);
+      expect(game.hero.isOverchargeActive, isFalse);
+
+      // At 95 red energy -> Overcharge succeeds (costs 30 energy -> 70), locks red at 100 for 30s!
+      game.hero.redEnergy = 95.0;
+      expect(game.useOvercharge(), isTrue);
+      expect(game.hero.energy, closeTo(70.0, 1e-6));
+      expect(game.hero.isOverchargeActive, isTrue);
+      expect(game.hero.redEnergy, closeTo(100.0, 1e-6));
+      expect(game.hero.overchargeDurationRemaining, closeTo(30.0, 1e-6));
+
+      // Cannot re-cast Overcharge while active
+      expect(game.useOvercharge(), isFalse);
+
+      // Attack speed is +100% (2x) and move speed is +100% (2x)
+      expect(game.combat.speedMultiplier, closeTo(2.0, 1e-6));
+      expect(game.movement.externalMoveSpeedMultiplier, closeTo(2.0, 1e-6));
+      game.combat.requestAttack(AttackKind.light);
+      expect(
+        game.combat.currentBackDuration,
+        closeTo(cfg.sword.lightAttack.backSwing / 2.0, 1e-5),
+      );
+
+      // Kinetic Armor works at maximum 80% DR during Overcharge, and extra red converts to normal energy!
+      game.hero.stepHero(0.5, heldWasd: null); // clear invuln
+      expect(game.hero.kineticArmorDamageReductionFraction, closeTo(0.80, 1e-6));
+      final hpBeforeHit = game.hero.hp;
+      final enBeforeHit = game.hero.energy;
+      game.hero.takeDamage(50.0); // 80% DR -> takes 10 HP, +1 red converts to +1 normal energy!
+      expect(hpBeforeHit - game.hero.hp, closeTo(10.0, 1e-5));
+      expect(game.hero.redEnergy, closeTo(100.0, 1e-6));
+      expect(game.hero.energy, closeTo(enBeforeHit + 1.0, 1e-5));
+
+      // Casting Clap (+4 red) during Overcharge converts all 4 red directly to normal energy!
+      final enBeforeClap = game.hero.energy;
+      expect(game.useUltraSonicClap(), isTrue); // -20 energy, +4 red -> +4 energy => net -16 energy
+      expect(game.hero.energy, closeTo(enBeforeClap - 16.0, 1e-5));
+      expect(game.hero.redEnergy, closeTo(100.0, 1e-6));
+
+      // Expire remaining ~29.5s of Overcharge -> red energy drops to 0, speeds return to 1.0x!
+      for (var i = 0; i < 600; i++) {
+        game.hero.stepHero(0.05, heldWasd: null);
+      }
+      expect(game.hero.isOverchargeActive, isFalse);
+      expect(game.hero.redEnergy, 0.0);
+      expect(game.combat.speedMultiplier, closeTo(1.0, 1e-6));
+      expect(game.movement.externalMoveSpeedMultiplier, closeTo(1.0, 1e-6));
+    });
+
+    test('YAML config round-trips all F2 Sonic Redline parameters', () {
+      final original = GameConfig.defaults();
+      final reparsed = GameConfig.fromYamlString(original.toYamlString());
+      final s = reparsed.abilities.sonicSet;
+
+      expect(s.maxRedEnergy, 100.0);
+      expect(s.redEnergyDecayPerSecond, closeTo(0.1, 1e-6));
+      expect(s.ultraSonicDash.energyCost, 10.0);
+      expect(s.ultraSonicDash.redEnergyGain, 2.0);
+      expect(s.ultraSonicDash.dashDistanceMultiplier, 1.5);
+      expect(s.ultraSonicDash.dashSpeedMultiplier, 5.0);
+      expect(s.ultraSonicDash.holdRunSpeedMultiplier, 2.5);
+      expect(s.ultraSonicDash.holdEnergyCostPerSecond, 1.0);
+      expect(s.ultraSonicClap.energyCost, 20.0);
+      expect(s.ultraSonicClap.redEnergyGain, 4.0);
+      expect(s.ultraSonicClap.durationSeconds, 4.0);
+      expect(s.ultraSonicClap.damageTakenBonusPercent, 50.0);
+      expect(s.kineticArmor.energyCost, 30.0);
+      expect(s.kineticArmor.durationSeconds, 20.0);
+      expect(s.kineticArmor.redEnergyOnHit, 1.0);
+      expect(s.kineticArmor.redEnergyOnDashBump, 1.0);
+      expect(s.kineticArmor.maxDamageReductionPercent, 80.0);
+      expect(s.overcharge.energyCost, 30.0);
+      expect(s.overcharge.minRedEnergyRequired, 95.0);
+      expect(s.overcharge.durationSeconds, 30.0);
+      expect(s.overcharge.moveSpeedBonusPercent, 100.0);
+      expect(s.overcharge.attackSpeedBonusPercent, 100.0);
+    });
+
+    testWidgets('HUD hides Redline bar in F1 and displays Redline bar + Sonic UIOP bar in F2 without overflow', (
+      tester,
+    ) async {
+      final game = buildSonicTestGame(room: RoomType.training);
+
+      for (final viewSize in [const Size(1280, 720), const Size(820, 560)]) {
+        tester.view.physicalSize = viewSize;
+        tester.view.devicePixelRatio = 1.0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: GameHudOverlay(
+                game: game,
+                isConfigOpen: false,
+                onToggleConfig: () {},
+                onRestoreGameFocus: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // F1 active initially: NO redline bar!
+        expect(find.textContaining('REDLINE'), findsNothing);
+        expect(find.text('[U] Fire Shield'), findsOneWidget);
+
+        // Switch to F2 via HUD pill
+        await tester.tap(find.text('F2'));
+        await tester.pumpAndSettle();
+        expect(game.hero.activeAbilitySet, AbilitySetType.sonic);
+        expect(find.text('REDLINE 0 / 100'), findsOneWidget);
+        expect(find.text('FILL RED'), findsOneWidget);
+        expect(find.text('[U] Sonic Dash'), findsOneWidget);
+        expect(find.text('[I] Sonic Clap'), findsOneWidget);
+        expect(find.text('[O] Kinetic Armor'), findsOneWidget);
+        expect(find.text('[P] Overcharge'), findsOneWidget);
+
+        // Tap FILL RED helper -> fills redline to 100
+        await tester.tap(find.text('FILL RED'));
+        await tester.pumpAndSettle();
+        expect(game.hero.redEnergy, closeTo(100.0, 1e-6));
+        expect(find.text('REDLINE 100 / 100'), findsOneWidget);
+
+        // Switch back to F1 for next viewport iteration
+        await tester.tap(find.text('F1'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('REDLINE'), findsNothing);
+      }
+
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
     });
   });
 }

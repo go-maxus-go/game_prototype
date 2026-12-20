@@ -460,3 +460,90 @@ class FireBurstVfx extends PositionComponent {
     }
   }
 }
+
+/// Expanding electric-cyan / redline sonic shockwave burst used for
+/// Ultra Sonic Dash, Ultra Sonic Clap, Kinetic Armor, and Overcharge.
+class SonicBurstVfx extends PositionComponent {
+  SonicBurstVfx({
+    required Vector2 origin,
+    required this.radius,
+    required this.sprites,
+    this.duration = 0.42,
+    this.accentColor = const ui.Color(0xFF38BDF8),
+    this.useElectroSprite = false,
+  }) : super(position: origin.clone(), priority: 87000);
+
+  final double radius;
+  final SpriteBank sprites;
+  final double duration;
+  final ui.Color accentColor;
+  final bool useElectroSprite;
+
+  double _elapsed = 0.0;
+
+  static final ui.Paint _fillPaint = ui.Paint()..style = ui.PaintingStyle.fill;
+  static final ui.Paint _strokePaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeCap = ui.StrokeCap.round;
+  static final ui.Paint _spritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none;
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    _elapsed += dt;
+    if (_elapsed >= duration) {
+      removeFromParent();
+    }
+  }
+
+  @override
+  void render(ui.Canvas canvas) {
+    final t = (_elapsed / duration).clamp(0.0, 1.0);
+    final fade = (1.0 - t).clamp(0.0, 1.0);
+    final eased = Curves.easeOutCubic.transform(t);
+    final curR = radius * (0.22 + 0.78 * eased);
+
+    _fillPaint.color = accentColor.withValues(alpha: 0.16 * fade);
+    canvas.drawCircle(ui.Offset.zero, curR, _fillPaint);
+
+    // Double concentric sonic rings
+    _strokePaint
+      ..strokeWidth = 6.5 * fade + 1.5
+      ..color = accentColor.withValues(alpha: 0.92 * fade);
+    canvas.drawCircle(ui.Offset.zero, curR, _strokePaint);
+
+    _strokePaint
+      ..strokeWidth = 2.6 * fade + 1.0
+      ..color = const ui.Color(0xFFE0F2FE).withValues(alpha: 0.85 * fade);
+    canvas.drawCircle(ui.Offset.zero, curR * 0.76, _strokePaint);
+
+    if (sprites.isLoaded) {
+      if (useElectroSprite) {
+        final frame = (t * 8.99).floor().clamp(0, 8);
+        final src = ui.Rect.fromLTWH(frame * 128.0, 0, 128, 96);
+        final drawW = curR * 1.9;
+        final drawH = drawW * (96.0 / 128.0);
+        final dst = ui.Rect.fromCenter(
+          center: const ui.Offset(0, -18),
+          width: drawW,
+          height: drawH,
+        );
+        _spritePaint.color = ui.Color.fromRGBO(255, 255, 255, fade);
+        canvas.drawImageRect(sprites.electroShockSheet, src, dst, _spritePaint);
+      } else {
+        final frame = (t * 7.99).floor().clamp(0, 7);
+        final src = ui.Rect.fromLTWH(frame * 128.0, 0, 128, 96);
+        final drawW = curR * 1.6;
+        final drawH = drawW * (96.0 / 128.0);
+        final dst = ui.Rect.fromCenter(
+          center: const ui.Offset(0, -14),
+          width: drawW,
+          height: drawH,
+        );
+        _spritePaint.color = ui.Color.fromRGBO(255, 255, 255, fade * 0.92);
+        canvas.drawImageRect(sprites.energySmackSheet, src, dst, _spritePaint);
+      }
+    }
+  }
+}

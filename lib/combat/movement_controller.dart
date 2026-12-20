@@ -77,6 +77,15 @@ class HeroMovementController {
   GameConfig get config => _config;
   HeroMovementMode get mode => _config.hero.movementMode;
   bool get alwaysRun => _config.hero.alwaysRun;
+
+  double _externalMoveSpeedMultiplier = 1.0;
+  double get externalMoveSpeedMultiplier => _externalMoveSpeedMultiplier;
+  void setExternalMoveSpeedMultiplier(double mult) {
+    _externalMoveSpeedMultiplier = mult.clamp(0.2, 10.0);
+  }
+
+  double get _walkSpeed => _config.hero.walkSpeed * _externalMoveSpeedMultiplier;
+  double get _runSpeed => _config.hero.runSpeed * _externalMoveSpeedMultiplier;
   /// Ensures active forward movement is in `running` whenever Always Run is enabled,
   /// even if transitioning directly from coasting/braking (`momentumDrift`) or backpedaling (`tankSteer`).
   void _ensureActiveMoveState() {
@@ -248,11 +257,11 @@ class HeroMovementController {
           case MovementState.walking:
             final dir = heldDirection;
             if (dir == null) return Vector2.zero();
-            return dir.unitVector * _config.hero.walkSpeed;
+            return dir.unitVector * _walkSpeed;
           case MovementState.running:
             final dir = heldDirection;
             if (dir == null) return Vector2.zero();
-            return dir.unitVector * _config.hero.runSpeed;
+            return dir.unitVector * _runSpeed;
           case MovementState.dashing:
             return Vector2.zero();
         }
@@ -261,9 +270,9 @@ class HeroMovementController {
           case MovementState.idle:
             return Vector2.zero();
           case MovementState.walking:
-            return _facingUnitVector * _config.hero.walkSpeed;
+            return _facingUnitVector * _walkSpeed;
           case MovementState.running:
-            return _facingUnitVector * _config.hero.runSpeed;
+            return _facingUnitVector * _runSpeed;
           case MovementState.dashing:
             return Vector2.zero();
         }
@@ -271,14 +280,11 @@ class HeroMovementController {
         final wHeld = (_heldMask & WasdBits.w) != 0;
         final sHeld = (_heldMask & WasdBits.s) != 0;
         if (wHeld && !sHeld) {
-          final spd = state == MovementState.running
-              ? _config.hero.runSpeed
-              : _config.hero.walkSpeed;
+          final spd = state == MovementState.running ? _runSpeed : _walkSpeed;
           return _facingUnitVector * spd;
         }
         if (sHeld && !wHeld) {
-          return -_facingUnitVector *
-              (_config.hero.walkSpeed * _tankBackpedalFactor);
+          return -_facingUnitVector * (_walkSpeed * _tankBackpedalFactor);
         }
         return Vector2.zero();
       case HeroMovementMode.momentumDrift:
@@ -347,7 +353,7 @@ class HeroMovementController {
     _dashCanUpgradeDiagonal = false;
     _dashIsBackstep = false;
     if (preserveDriftWalkMomentum && mode == HeroMovementMode.momentumDrift) {
-      final maxWalk = _config.hero.walkSpeed;
+      final maxWalk = _walkSpeed;
       if (_momentumVelocity.length > maxWalk) {
         _momentumVelocity.normalize();
         _momentumVelocity.scale(maxWalk);
@@ -368,7 +374,7 @@ class HeroMovementController {
     _dashCanUpgradeDiagonal = false;
     _dashIsBackstep = false;
 
-    final walkSpd = _config.hero.walkSpeed;
+    final walkSpd = _walkSpeed;
     switch (mode) {
       case HeroMovementMode.instant8Way:
         final dir = heldDirection;
@@ -782,7 +788,7 @@ class HeroMovementController {
           _facingAngleRadians = dir.angleRadians;
           if (leftoverDt > 0) {
             return dashDisplacement +
-                dir.unitVector * (_config.hero.runSpeed * leftoverDt);
+                dir.unitVector * (_runSpeed * leftoverDt);
           }
         } else {
           state = MovementState.idle;
@@ -823,12 +829,12 @@ class HeroMovementController {
         final dir = heldDirection;
         if (dir != null) {
           state = MovementState.running;
-          _momentumVelocity.setFrom(dashUnit * _config.hero.runSpeed);
+          _momentumVelocity.setFrom(dashUnit * _runSpeed);
           if (leftoverDt > 0) {
             return dashDisplacement + _updateMomentumDrift(leftoverDt);
           }
         } else {
-          _momentumVelocity.setFrom(dashUnit * (_config.hero.walkSpeed * 0.45));
+          _momentumVelocity.setFrom(dashUnit * (_walkSpeed * 0.45));
           state = _config.hero.alwaysRun
               ? MovementState.running
               : MovementState.walking;
@@ -848,9 +854,7 @@ class HeroMovementController {
     }
     _facingAngleRadians = dir.angleRadians;
     _ensureActiveMoveState();
-    final speed = state == MovementState.running
-        ? _config.hero.runSpeed
-        : _config.hero.walkSpeed;
+    final speed = state == MovementState.running ? _runSpeed : _walkSpeed;
     return dir.unitVector * (speed * dt);
   }
 
@@ -880,9 +884,7 @@ class HeroMovementController {
 
     // Use midpoint angle during this frame for smooth, frame-rate-independent curved arcs
     final moveAngle = normalizeAngleRadians(startAngle + appliedStep * 0.5);
-    final speed = state == MovementState.running
-        ? _config.hero.runSpeed
-        : _config.hero.walkSpeed;
+    final speed = state == MovementState.running ? _runSpeed : _walkSpeed;
     return Vector2(math.cos(moveAngle), math.sin(moveAngle)) * (speed * dt);
   }
 
@@ -905,14 +907,12 @@ class HeroMovementController {
 
     if (wHeld && !sHeld) {
       _ensureActiveMoveState();
-      final speed = state == MovementState.running
-          ? _config.hero.runSpeed
-          : _config.hero.walkSpeed;
+      final speed = state == MovementState.running ? _runSpeed : _walkSpeed;
       return fwd * (speed * dt);
     }
     if (sHeld && !wHeld) {
       state = MovementState.walking;
-      return -fwd * (_config.hero.walkSpeed * _tankBackpedalFactor * dt);
+      return -fwd * (_walkSpeed * _tankBackpedalFactor * dt);
     }
 
     state = MovementState.idle;
@@ -926,9 +926,7 @@ class HeroMovementController {
     final Vector2 targetVel;
     if (dir != null) {
       _ensureActiveMoveState();
-      final speed = state == MovementState.running
-          ? _config.hero.runSpeed
-          : _config.hero.walkSpeed;
+      final speed = state == MovementState.running ? _runSpeed : _walkSpeed;
       targetVel = dir.unitVector * speed;
     } else {
       targetVel = Vector2.zero();

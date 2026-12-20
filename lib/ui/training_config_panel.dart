@@ -486,6 +486,137 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
         ),
         const SizedBox(height: 10),
         _sectionCard(
+          title: 'F2 Sonic Redline Abilities (U / I / O / P)',
+          accent: const Color(0xFFEF4444),
+          children: [
+            _sliderRow(
+              label: 'Redline Decay / sec',
+              valueText:
+                  '${cfg.abilities.sonicSet.redEnergyDecayPerSecond.toStringAsFixed(2)}/s',
+              value: cfg.abilities.sonicSet.redEnergyDecayPerSecond.clamp(
+                0.0,
+                5.0,
+              ),
+              min: 0.0,
+              max: 5.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      redEnergyDecayPerSecond: v,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Sonic Dash Speed / Distance',
+              valueText:
+                  '${cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier.toStringAsFixed(1)}x spd • ${cfg.abilities.sonicSet.ultraSonicDash.dashDistanceMultiplier.toStringAsFixed(1)}x dist',
+              value: cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier
+                  .clamp(1.0, 10.0),
+              min: 1.0,
+              max: 10.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
+                          .copyWith(dashSpeedMultiplier: v),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Hold Sonic Run Speed / Turn Rate',
+              valueText:
+                  '${cfg.abilities.sonicSet.ultraSonicDash.holdRunSpeedMultiplier.toStringAsFixed(1)}x • ${cfg.abilities.sonicSet.ultraSonicDash.holdTurnRateDegreesPerSecond.round()}°/s',
+              value: cfg.abilities.sonicSet.ultraSonicDash
+                  .holdTurnRateDegreesPerSecond
+                  .clamp(45.0, 270.0),
+              min: 45.0,
+              max: 270.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
+                          .copyWith(
+                            holdTurnRateDegreesPerSecond: v.roundToDouble(),
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[I] Sonic Clap Disorient Bonus DMG',
+              valueText:
+                  '+${cfg.abilities.sonicSet.ultraSonicClap.damageTakenBonusPercent.round()}% (${cfg.abilities.sonicSet.ultraSonicClap.durationSeconds.toStringAsFixed(1)}s)',
+              value: cfg.abilities.sonicSet.ultraSonicClap
+                  .damageTakenBonusPercent
+                  .clamp(0.0, 150.0),
+              min: 0.0,
+              max: 150.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicClap: cfg.abilities.sonicSet.ultraSonicClap
+                          .copyWith(damageTakenBonusPercent: v.roundToDouble()),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[O] Kinetic Armor Max DR (at 100 Red)',
+              valueText:
+                  '${cfg.abilities.sonicSet.kineticArmor.maxDamageReductionPercent.round()}% (${cfg.abilities.sonicSet.kineticArmor.durationSeconds.round()}s)',
+              value: cfg.abilities.sonicSet.kineticArmor
+                  .maxDamageReductionPercent
+                  .clamp(10.0, 95.0),
+              min: 10.0,
+              max: 95.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      kineticArmor: cfg.abilities.sonicSet.kineticArmor
+                          .copyWith(
+                            maxDamageReductionPercent: v.roundToDouble(),
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[P] Overcharge Speed Bonus / Duration',
+              valueText:
+                  '+${cfg.abilities.sonicSet.overcharge.moveSpeedBonusPercent.round()}% (${cfg.abilities.sonicSet.overcharge.durationSeconds.round()}s)',
+              value: cfg.abilities.sonicSet.overcharge.moveSpeedBonusPercent
+                  .clamp(20.0, 200.0),
+              min: 20.0,
+              max: 200.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      overcharge: cfg.abilities.sonicSet.overcharge.copyWith(
+                        moveSpeedBonusPercent: v.roundToDouble(),
+                        attackSpeedBonusPercent: v.roundToDouble(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _sectionCard(
           title: 'Global Combo Mechanics',
           accent: const Color(0xFF38BDF8),
           children: [

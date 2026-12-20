@@ -31,6 +31,9 @@ class HudSnapshot {
     required this.heroMaxHp,
     required this.heroEnergy,
     required this.heroMaxEnergy,
+    required this.activeAbilitySet,
+    required this.heroRedEnergy,
+    required this.heroMaxRedEnergy,
     required this.fireShieldRemaining,
     required this.fireShieldMax,
     required this.fireShieldDurationRemaining,
@@ -39,6 +42,10 @@ class HudSnapshot {
     required this.activeChakramCount,
     required this.fireSpiritActive,
     required this.fireSpiritProgress,
+    required this.isSonicMoving,
+    required this.kineticArmorDurationRemaining,
+    required this.kineticArmorDamageReductionPercent,
+    required this.overchargeDurationRemaining,
     required this.movementMode,
     required this.alwaysRun,
     required this.movementState,
@@ -81,6 +88,9 @@ class HudSnapshot {
   final double heroMaxHp;
   final double heroEnergy;
   final double heroMaxEnergy;
+  final AbilitySetType activeAbilitySet;
+  final double heroRedEnergy;
+  final double heroMaxRedEnergy;
   final double fireShieldRemaining;
   final double fireShieldMax;
   final double fireShieldDurationRemaining;
@@ -89,10 +99,17 @@ class HudSnapshot {
   final int activeChakramCount;
   final bool fireSpiritActive;
   final double fireSpiritProgress;
+  final bool isSonicMoving;
+  final double kineticArmorDurationRemaining;
+  final double kineticArmorDamageReductionPercent;
+  final double overchargeDurationRemaining;
   final HeroMovementMode movementMode;
 
   bool get isFireShieldActive =>
       fireShieldRemaining > 0.0 && fireShieldDurationRemaining > 0.0;
+  bool get isKineticArmorActive => kineticArmorDurationRemaining > 0.0;
+  bool get isOverchargeActive => overchargeDurationRemaining > 0.0;
+  bool get hasRedEnergy => activeAbilitySet == AbilitySetType.sonic;
   final bool alwaysRun;
   final MovementState movementState;
   final double cameraZoom;
@@ -198,6 +215,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
   // Input state
   bool textInputCaptured = false;
+  bool _isHoldingU = false;
   final Set<PhysicalKeyboardKey> _heldPhysical = {};
   final Set<LogicalKeyboardKey> _heldLogical = {};
 
@@ -376,9 +394,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   void setTextInputCaptured(bool captured) {
     textInputCaptured = captured;
     if (captured) {
+      _isHoldingU = false;
       _heldPhysical.clear();
       _heldLogical.clear();
       if (isReady) {
+        hero.stopSonicRun();
         movement.reset();
       }
     }
@@ -435,7 +455,9 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     _fireSpirit = null;
 
     for (final child in world.children.toList()) {
-      if (child is EnemyProjectile || child is FireBurstVfx) {
+      if (child is EnemyProjectile ||
+          child is FireBurstVfx ||
+          child is SonicBurstVfx) {
         child.removeFromParent();
       }
     }
@@ -457,6 +479,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
     _clearCurrentRoomEntities();
     currentRoom = target;
+    _isHoldingU = false;
     combat.resetAll();
     movement.reset();
     hero.restoreFullHp();
@@ -796,9 +819,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     Set<LogicalKeyboardKey> keysPressed,
   ) {
     if (textInputCaptured) {
+      _isHoldingU = false;
       _heldPhysical.clear();
       _heldLogical.clear();
       if (isReady) {
+        hero.stopSonicRun();
         movement.reset();
       }
       return KeyEventResult.ignored;
@@ -845,7 +870,24 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       );
     }
 
+    if (event is KeyUpEvent && isReady) {
+      if (phys == PhysicalKeyboardKey.keyU || log == LogicalKeyboardKey.keyU) {
+        _isHoldingU = false;
+        hero.stopSonicRun();
+        _pushHud(force: true);
+        return KeyEventResult.handled;
+      }
+    }
+
     if (event is KeyDownEvent && isReady) {
+      if (phys == PhysicalKeyboardKey.f1 || log == LogicalKeyboardKey.f1) {
+        switchAbilitySet(AbilitySetType.fire);
+        return KeyEventResult.handled;
+      }
+      if (phys == PhysicalKeyboardKey.f2 || log == LogicalKeyboardKey.f2) {
+        switchAbilitySet(AbilitySetType.sonic);
+        return KeyEventResult.handled;
+      }
       if (phys == PhysicalKeyboardKey.keyJ || log == LogicalKeyboardKey.keyJ) {
         _triggerAttack(AttackKind.light);
         return KeyEventResult.handled;
@@ -880,19 +922,20 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyU || log == LogicalKeyboardKey.keyU) {
-        useFireShield();
+        _isHoldingU = true;
+        useAbilitySlot(AbilitySlot.fireShield, holdU: true);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyI || log == LogicalKeyboardKey.keyI) {
-        useFireChakram();
+        useAbilitySlot(AbilitySlot.fireChakram);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyO || log == LogicalKeyboardKey.keyO) {
-        useFireChain();
+        useAbilitySlot(AbilitySlot.fireChain);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyP || log == LogicalKeyboardKey.keyP) {
-        useFireSpirit();
+        useAbilitySlot(AbilitySlot.fireSpirit);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyR || log == LogicalKeyboardKey.keyR) {
@@ -931,15 +974,88 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
   void triggerAbilityFromUi(AbilitySlot slot) {
     if (!isReady) return;
     audio.unlock();
-    switch (slot) {
-      case AbilitySlot.fireShield:
-        useFireShield();
-      case AbilitySlot.fireChakram:
-        useFireChakram();
-      case AbilitySlot.fireChain:
-        useFireChain();
-      case AbilitySlot.fireSpirit:
-        useFireSpirit();
+    useAbilitySlot(slot, holdU: false);
+  }
+
+  /// Switches between F1 (Fire) and F2 (Sonic Redline) ability sets.
+  /// Only allowed inside the Training Room; locked during Battle Pit.
+  bool switchAbilitySet(AbilitySetType target) {
+    if (!isReady) return false;
+    if (currentRoom != RoomType.training) {
+      _showBanner('Ability set switching is only allowed in the Training Room!', 2.2);
+      world.add(
+        FloatingTextComponent(
+          worldPos: hero.position + Vector2(0, -86),
+          text: 'LOCKED IN BATTLE PIT',
+          color: const Color(0xFFF87171),
+          fontSize: 13.0,
+          duration: 0.75,
+        ),
+      );
+      _pushHud(force: true);
+      return false;
+    }
+    if (hero.activeAbilitySet == target) return true;
+
+    // Clear previous set's active projectiles, buffs, and red energy cleanly
+    for (final c in _chakrams) {
+      c.removeFromParent();
+    }
+    _chakrams.clear();
+    _fireSpirit?.removeFromParent();
+    _fireSpirit = null;
+    _isHoldingU = false;
+
+    hero.clearAllAbilityBuffs();
+    hero.activeAbilitySet = target;
+
+    world.add(
+      FloatingTextComponent(
+        worldPos: hero.position + Vector2(0, -90),
+        text: 'SET [${target.keyLabel}]: ${target.label.toUpperCase()}',
+        color: target == AbilitySetType.sonic
+            ? const Color(0xFF38BDF8)
+            : const Color(0xFFFB923C),
+        fontSize: 14.5,
+        duration: 0.85,
+      ),
+    );
+    _pushHud(force: true);
+    return true;
+  }
+
+  /// Training Room helper to immediately fill Redline energy to 100 in F2 set.
+  void fillRedEnergyInTraining() {
+    if (!isReady) return;
+    if (currentRoom != RoomType.training || !hero.hasRedEnergy) return;
+    hero.fillRedEnergy();
+    _pushHud(force: true);
+  }
+
+  bool useAbilitySlot(AbilitySlot slot, {bool holdU = false}) {
+    if (!isReady) return false;
+    if (hero.activeAbilitySet == AbilitySetType.fire) {
+      switch (slot) {
+        case AbilitySlot.fireShield:
+          return useFireShield();
+        case AbilitySlot.fireChakram:
+          return useFireChakram();
+        case AbilitySlot.fireChain:
+          return useFireChain();
+        case AbilitySlot.fireSpirit:
+          return useFireSpirit();
+      }
+    } else {
+      switch (slot) {
+        case AbilitySlot.fireShield:
+          return useUltraSonicDash(holdU: holdU);
+        case AbilitySlot.fireChakram:
+          return useUltraSonicClap();
+        case AbilitySlot.fireChain:
+          return useKineticArmor();
+        case AbilitySlot.fireSpirit:
+          return useOvercharge();
+      }
     }
   }
 
@@ -1156,6 +1272,111 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     return true;
   }
 
+  /// F2 Ability U: Ultra Sonic Dash — 10 energy, +2 red energy.
+  /// Dashes 1.5x normal dash distance at 5x normal dash speed, pushing back
+  /// bumped enemies. Holding U transitions into 2.5x run speed Sonic Run (1 EN/s).
+  bool useUltraSonicDash({bool holdU = false}) {
+    if (!isReady || hero.activeAbilitySet != AbilitySetType.sonic) return false;
+    final dashCfg = _config.abilities.sonicSet.ultraSonicDash;
+    if (!hero.trySpendEnergy(dashCfg.energyCost)) {
+      _pushHud(force: true);
+      return false;
+    }
+
+    final held = _currentHeldWasd;
+    final aimAngle = held != null ? held.angleRadians : _resolveAbilityAimAngle();
+    hero.startUltraSonicDash(aimAngleRadians: aimAngle, holdU: holdU);
+    _pushHud(force: true);
+    return true;
+  }
+
+  /// F2 Ability I: Ultra Sonic Clap — 20 energy, +4 red energy.
+  /// Disorients enemies in spear attack radius for 4s (cannot move, +50% dmg taken).
+  bool useUltraSonicClap() {
+    if (!isReady || hero.activeAbilitySet != AbilitySetType.sonic) return false;
+    final clapCfg = _config.abilities.sonicSet.ultraSonicClap;
+    if (!hero.trySpendEnergy(clapCfg.energyCost)) {
+      _pushHud(force: true);
+      return false;
+    }
+
+    hero.addRedEnergy(clapCfg.redEnergyGain);
+
+    final clapRadius =
+        _config.spear.range * clapCfg.radiusSpearRangeMultiplier;
+    world.add(
+      SonicBurstVfx(
+        origin: hero.position.clone(),
+        radius: clapRadius,
+        sprites: sprites,
+        duration: 0.44,
+        accentColor: const Color(0xFF38BDF8),
+      ),
+    );
+
+    for (final target in hero.targetsGetter()) {
+      if (!target.isTargetAlive) continue;
+      final hitRange = clapRadius + target.bodyRadius;
+      if (hero.position.distanceToSquared(target.position) <=
+          hitRange * hitRange) {
+        target.applyDisorient(
+          durationSeconds: clapCfg.durationSeconds,
+          damageTakenMultiplier: clapCfg.damageTakenMultiplier,
+        );
+      }
+    }
+
+    _pushHud(force: true);
+    return true;
+  }
+
+  /// F2 Ability O: Kinetic Armor — 30 energy, 20s duration (refreshable).
+  /// Reduces incoming damage by (redEnergy / maxRedEnergy) * 80%, gains +1 red
+  /// energy on hit, and +1 extra red energy per enemy bumped by Sonic Dash (U).
+  bool useKineticArmor() {
+    if (!isReady || hero.activeAbilitySet != AbilitySetType.sonic) return false;
+    final armorCfg = _config.abilities.sonicSet.kineticArmor;
+    if (!hero.trySpendEnergy(armorCfg.energyCost)) {
+      _pushHud(force: true);
+      return false;
+    }
+
+    hero.activateKineticArmor();
+    _pushHud(force: true);
+    return true;
+  }
+
+  /// F2 Ability P: Overcharge — 30 energy, requires >= 95 red energy (cannot re-cast while active).
+  /// +100% move speed & +100% attack speed for 30s, locks red energy at 100, then resets to 0.
+  bool useOvercharge() {
+    if (!isReady || hero.activeAbilitySet != AbilitySetType.sonic) return false;
+    if (hero.isOverchargeActive) return false;
+
+    final ocCfg = _config.abilities.sonicSet.overcharge;
+    if (hero.redEnergy + 1e-6 < ocCfg.minRedEnergyRequired) {
+      world.add(
+        FloatingTextComponent(
+          worldPos: hero.position + Vector2(0, -82),
+          text: 'NEED ${ocCfg.minRedEnergyRequired.round()} RED ENERGY',
+          color: const Color(0xFFF87171),
+          fontSize: 13.0,
+          duration: 0.70,
+        ),
+      );
+      _pushHud(force: true);
+      return false;
+    }
+
+    if (!hero.trySpendEnergy(ocCfg.energyCost)) {
+      _pushHud(force: true);
+      return false;
+    }
+
+    hero.activateOvercharge();
+    _pushHud(force: true);
+    return true;
+  }
+
   /// Toggles Always Run on/off (bound to hotkey R and HUD/config toggle).
   void toggleAlwaysRun() {
     final next = !_config.hero.alwaysRun;
@@ -1209,6 +1430,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       energyRegenOverridePerSecond: inEnergyCircle
           ? circle.regenPerSecond
           : null,
+      holdSonicU: _isHoldingU && hero.activeAbilitySet == AbilitySetType.sonic,
     );
 
     // Keep hero dead-center on camera every single frame (Diablo 2 style)
@@ -1246,7 +1468,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     final hasContinuousTelemetry =
         currentRoom == RoomType.battle ||
         hero.energy < hero.maxEnergy ||
+        hero.redEnergy > 0.0 ||
         hero.isFireShieldActive ||
+        hero.isKineticArmorActive ||
+        hero.isOverchargeActive ||
+        hero.isSonicMoving ||
         _chakrams.isNotEmpty ||
         _fireSpirit != null ||
         (_dummy != null &&
@@ -1264,8 +1490,13 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       currentRoom,
       hero.hp.round(),
       hero.energy.floor(),
+      hero.activeAbilitySet,
+      hero.redEnergy.floor(),
       hero.fireShieldRemaining.round(),
       hero.fireShieldDurationRemaining.ceil(),
+      hero.isSonicMoving,
+      hero.kineticArmorDurationRemaining.ceil(),
+      hero.overchargeDurationRemaining.ceil(),
       _controllableChakram?.phase,
       _chakrams.length,
       _fireSpirit != null,
@@ -1312,6 +1543,9 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         heroMaxHp: 250,
         heroEnergy: _config.abilities.maxEnergy,
         heroMaxEnergy: _config.abilities.maxEnergy,
+        activeAbilitySet: AbilitySetType.fire,
+        heroRedEnergy: 0,
+        heroMaxRedEnergy: _config.abilities.sonicSet.maxRedEnergy,
         fireShieldRemaining: 0,
         fireShieldMax: 0,
         fireShieldDurationRemaining: 0,
@@ -1320,6 +1554,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         activeChakramCount: 0,
         fireSpiritActive: false,
         fireSpiritProgress: 0,
+        isSonicMoving: false,
+        kineticArmorDurationRemaining: 0,
+        kineticArmorDamageReductionPercent: 0,
+        overchargeDurationRemaining: 0,
         movementMode: _config.hero.movementMode,
         alwaysRun: _config.hero.alwaysRun,
         movementState: MovementState.idle,
@@ -1375,6 +1613,9 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       heroMaxHp: hero.maxHp,
       heroEnergy: hero.energy,
       heroMaxEnergy: hero.maxEnergy,
+      activeAbilitySet: hero.activeAbilitySet,
+      heroRedEnergy: hero.redEnergy,
+      heroMaxRedEnergy: hero.maxRedEnergy,
       fireShieldRemaining: hero.fireShieldRemaining,
       fireShieldMax: hero.fireShieldMax,
       fireShieldDurationRemaining: hero.fireShieldDurationRemaining,
@@ -1383,6 +1624,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       activeChakramCount: _chakrams.length,
       fireSpiritActive: spirit != null && spirit.isActive,
       fireSpiritProgress: spirit?.progress ?? 0.0,
+      isSonicMoving: hero.isSonicMoving,
+      kineticArmorDurationRemaining: hero.kineticArmorDurationRemaining,
+      kineticArmorDamageReductionPercent:
+          hero.kineticArmorDamageReductionFraction * 100.0,
+      overchargeDurationRemaining: hero.overchargeDurationRemaining,
       movementMode: _config.hero.movementMode,
       alwaysRun: _config.hero.alwaysRun,
       movementState: movement.state,

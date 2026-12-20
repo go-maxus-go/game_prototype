@@ -263,3 +263,34 @@ abilities:
     speedRunMultiplier: 1.0
     maxDistanceScreenFraction: 0.5
     radiusHeroMultiplier: 1.35
+  sonicSet:
+    maxRedEnergy: 100.0
+    redEnergyDecayPerSecond: 0.1
+    ultraSonicDash:
+      energyCost: 10.0
+      redEnergyGain: 2.0
+      dashDistanceMultiplier: 1.5
+      dashSpeedMultiplier: 5.0
+      holdRunSpeedMultiplier: 2.5
+      holdEnergyCostPerSecond: 1.0
+      holdTurnRateDegreesPerSecond: 135.0
+      bumpKnockbackDistance: 140.0
+      bumpCooldownSeconds: 0.35
+    ultraSonicClap:
+      energyCost: 20.0
+      redEnergyGain: 4.0
+      durationSeconds: 4.0
+      damageTakenBonusPercent: 50.0
+      radiusSpearRangeMultiplier: 1.0
+    kineticArmor:
+      energyCost: 30.0
+      durationSeconds: 20.0
+      redEnergyOnHit: 1.0
+      redEnergyOnDashBump: 1.0
+      maxDamageReductionPercent: 80.0
+    overcharge:
+      energyCost: 30.0
+      minRedEnergyRequired: 95.0
+      durationSeconds: 30.0
+      moveSpeedBonusPercent: 100.0
+      attackSpeedBonusPercent: 100.0

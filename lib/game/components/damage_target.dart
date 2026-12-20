@@ -35,4 +35,14 @@ abstract class CombatTarget extends PositionComponent {
     required double attackSpeedMultiplier,
     required Vector2 anchorPos,
   }) {}
+
+  /// Applies Ultra Sonic Clap disorient (roots enemy so it cannot move and
+  /// amplifies all incoming damage by [damageTakenMultiplier], e.g. 1.5x).
+  void applyDisorient({
+    required double durationSeconds,
+    required double damageTakenMultiplier,
+  }) {}
+
+  /// Applies pure knockback pushback (e.g. Ultra Sonic Dash bump).
+  void applyPushback(Vector2 knockbackVector) {}
 }

@@ -1143,6 +1143,20 @@ class BattleRoomConfig {
   }
 }
 
+enum AbilitySetType {
+  fire('Fire', 'F1', 'Pyromancer set (Fire Shield, Chakram, Chain, Spirit)'),
+  sonic(
+    'Sonic',
+    'F2',
+    'Redline speedster set (Sonic Dash, Clap, Kinetic Armor, Overcharge)',
+  );
+
+  const AbilitySetType(this.label, this.keyLabel, this.summary);
+  final String label;
+  final String keyLabel;
+  final String summary;
+}
+
 enum AbilitySlot {
   fireShield('Fire Shield', 'U', 'Fire aura + 300 barrier'),
   fireChakram('Fire Chakram', 'I', 'Boomerang ring • Press I to hover/return'),
@@ -1153,6 +1167,20 @@ enum AbilitySlot {
   final String label;
   final String keyLabel;
   final String summary;
+
+  String labelForSet(AbilitySetType set) {
+    if (set == AbilitySetType.fire) return label;
+    switch (this) {
+      case AbilitySlot.fireShield:
+        return 'Sonic Dash';
+      case AbilitySlot.fireChakram:
+        return 'Sonic Clap';
+      case AbilitySlot.fireChain:
+        return 'Kinetic Armor';
+      case AbilitySlot.fireSpirit:
+        return 'Overcharge';
+    }
+  }
 }
 
 class FireShieldConfig {
@@ -1456,6 +1484,430 @@ class FireSpiritConfig {
   }
 }
 
+class UltraSonicDashConfig {
+  const UltraSonicDashConfig({
+    this.energyCost = 10.0,
+    this.redEnergyGain = 2.0,
+    this.dashDistanceMultiplier = 1.5,
+    this.dashSpeedMultiplier = 5.0,
+    this.holdRunSpeedMultiplier = 2.5,
+    this.holdEnergyCostPerSecond = 1.0,
+    this.holdTurnRateDegreesPerSecond = 135.0,
+    this.bumpKnockbackDistance = 140.0,
+    this.bumpCooldownSeconds = 0.35,
+  });
+
+  final double energyCost;
+  final double redEnergyGain;
+  final double dashDistanceMultiplier;
+  final double dashSpeedMultiplier;
+  final double holdRunSpeedMultiplier;
+  final double holdEnergyCostPerSecond;
+  final double holdTurnRateDegreesPerSecond;
+  final double bumpKnockbackDistance;
+  final double bumpCooldownSeconds;
+
+  UltraSonicDashConfig copyWith({
+    double? energyCost,
+    double? redEnergyGain,
+    double? dashDistanceMultiplier,
+    double? dashSpeedMultiplier,
+    double? holdRunSpeedMultiplier,
+    double? holdEnergyCostPerSecond,
+    double? holdTurnRateDegreesPerSecond,
+    double? bumpKnockbackDistance,
+    double? bumpCooldownSeconds,
+  }) {
+    return UltraSonicDashConfig(
+      energyCost: _clampMin(energyCost ?? this.energyCost, 0.0),
+      redEnergyGain: _clampMin(redEnergyGain ?? this.redEnergyGain, 0.0),
+      dashDistanceMultiplier:
+          (dashDistanceMultiplier ?? this.dashDistanceMultiplier)
+              .clamp(0.5, 5.0),
+      dashSpeedMultiplier: (dashSpeedMultiplier ?? this.dashSpeedMultiplier)
+          .clamp(1.0, 12.0),
+      holdRunSpeedMultiplier:
+          (holdRunSpeedMultiplier ?? this.holdRunSpeedMultiplier)
+              .clamp(1.0, 6.0),
+      holdEnergyCostPerSecond: _clampMin(
+        holdEnergyCostPerSecond ?? this.holdEnergyCostPerSecond,
+        0.0,
+      ),
+      holdTurnRateDegreesPerSecond:
+          (holdTurnRateDegreesPerSecond ?? this.holdTurnRateDegreesPerSecond)
+              .clamp(30.0, 360.0),
+      bumpKnockbackDistance: _clampMin(
+        bumpKnockbackDistance ?? this.bumpKnockbackDistance,
+        0.0,
+      ),
+      bumpCooldownSeconds:
+          (bumpCooldownSeconds ?? this.bumpCooldownSeconds).clamp(0.05, 2.0),
+    );
+  }
+
+  factory UltraSonicDashConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    UltraSonicDashConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return UltraSonicDashConfig(
+      energyCost: _readDouble(map, 'energyCost', fallback.energyCost, min: 0.0),
+      redEnergyGain: _readDouble(
+        map,
+        'redEnergyGain',
+        fallback.redEnergyGain,
+        min: 0.0,
+      ),
+      dashDistanceMultiplier: _readDouble(
+        map,
+        'dashDistanceMultiplier',
+        fallback.dashDistanceMultiplier,
+        min: 0.5,
+        max: 5.0,
+      ),
+      dashSpeedMultiplier: _readDouble(
+        map,
+        'dashSpeedMultiplier',
+        fallback.dashSpeedMultiplier,
+        min: 1.0,
+        max: 12.0,
+      ),
+      holdRunSpeedMultiplier: _readDouble(
+        map,
+        'holdRunSpeedMultiplier',
+        fallback.holdRunSpeedMultiplier,
+        min: 1.0,
+        max: 6.0,
+      ),
+      holdEnergyCostPerSecond: _readDouble(
+        map,
+        'holdEnergyCostPerSecond',
+        fallback.holdEnergyCostPerSecond,
+        min: 0.0,
+      ),
+      holdTurnRateDegreesPerSecond: _readDouble(
+        map,
+        'holdTurnRateDegreesPerSecond',
+        fallback.holdTurnRateDegreesPerSecond,
+        min: 30.0,
+        max: 360.0,
+      ),
+      bumpKnockbackDistance: _readDouble(
+        map,
+        'bumpKnockbackDistance',
+        fallback.bumpKnockbackDistance,
+        min: 0.0,
+      ),
+      bumpCooldownSeconds: _readDouble(
+        map,
+        'bumpCooldownSeconds',
+        fallback.bumpCooldownSeconds,
+        min: 0.05,
+        max: 2.0,
+      ),
+    );
+  }
+}
+
+class UltraSonicClapConfig {
+  const UltraSonicClapConfig({
+    this.energyCost = 20.0,
+    this.redEnergyGain = 4.0,
+    this.durationSeconds = 4.0,
+    this.damageTakenBonusPercent = 50.0,
+    this.radiusSpearRangeMultiplier = 1.0,
+  });
+
+  final double energyCost;
+  final double redEnergyGain;
+  final double durationSeconds;
+  final double damageTakenBonusPercent;
+  final double radiusSpearRangeMultiplier;
+
+  double get damageTakenMultiplier => 1.0 + (damageTakenBonusPercent / 100.0);
+
+  UltraSonicClapConfig copyWith({
+    double? energyCost,
+    double? redEnergyGain,
+    double? durationSeconds,
+    double? damageTakenBonusPercent,
+    double? radiusSpearRangeMultiplier,
+  }) {
+    return UltraSonicClapConfig(
+      energyCost: _clampMin(energyCost ?? this.energyCost, 0.0),
+      redEnergyGain: _clampMin(redEnergyGain ?? this.redEnergyGain, 0.0),
+      durationSeconds: _clampMin(durationSeconds ?? this.durationSeconds, 0.2),
+      damageTakenBonusPercent:
+          (damageTakenBonusPercent ?? this.damageTakenBonusPercent)
+              .clamp(0.0, 300.0),
+      radiusSpearRangeMultiplier:
+          (radiusSpearRangeMultiplier ?? this.radiusSpearRangeMultiplier)
+              .clamp(0.3, 3.0),
+    );
+  }
+
+  factory UltraSonicClapConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    UltraSonicClapConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return UltraSonicClapConfig(
+      energyCost: _readDouble(map, 'energyCost', fallback.energyCost, min: 0.0),
+      redEnergyGain: _readDouble(
+        map,
+        'redEnergyGain',
+        fallback.redEnergyGain,
+        min: 0.0,
+      ),
+      durationSeconds: _readDouble(
+        map,
+        'durationSeconds',
+        fallback.durationSeconds,
+        min: 0.2,
+      ),
+      damageTakenBonusPercent: _readDouble(
+        map,
+        'damageTakenBonusPercent',
+        fallback.damageTakenBonusPercent,
+        min: 0.0,
+        max: 300.0,
+      ),
+      radiusSpearRangeMultiplier: _readDouble(
+        map,
+        'radiusSpearRangeMultiplier',
+        fallback.radiusSpearRangeMultiplier,
+        min: 0.3,
+        max: 3.0,
+      ),
+    );
+  }
+}
+
+class KineticArmorConfig {
+  const KineticArmorConfig({
+    this.energyCost = 30.0,
+    this.durationSeconds = 20.0,
+    this.redEnergyOnHit = 1.0,
+    this.redEnergyOnDashBump = 1.0,
+    this.maxDamageReductionPercent = 80.0,
+  });
+
+  final double energyCost;
+  final double durationSeconds;
+  final double redEnergyOnHit;
+  final double redEnergyOnDashBump;
+  final double maxDamageReductionPercent;
+
+  KineticArmorConfig copyWith({
+    double? energyCost,
+    double? durationSeconds,
+    double? redEnergyOnHit,
+    double? redEnergyOnDashBump,
+    double? maxDamageReductionPercent,
+  }) {
+    return KineticArmorConfig(
+      energyCost: _clampMin(energyCost ?? this.energyCost, 0.0),
+      durationSeconds: _clampMin(durationSeconds ?? this.durationSeconds, 0.5),
+      redEnergyOnHit: _clampMin(redEnergyOnHit ?? this.redEnergyOnHit, 0.0),
+      redEnergyOnDashBump: _clampMin(
+        redEnergyOnDashBump ?? this.redEnergyOnDashBump,
+        0.0,
+      ),
+      maxDamageReductionPercent:
+          (maxDamageReductionPercent ?? this.maxDamageReductionPercent)
+              .clamp(0.0, 95.0),
+    );
+  }
+
+  factory KineticArmorConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    KineticArmorConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return KineticArmorConfig(
+      energyCost: _readDouble(map, 'energyCost', fallback.energyCost, min: 0.0),
+      durationSeconds: _readDouble(
+        map,
+        'durationSeconds',
+        fallback.durationSeconds,
+        min: 0.5,
+      ),
+      redEnergyOnHit: _readDouble(
+        map,
+        'redEnergyOnHit',
+        fallback.redEnergyOnHit,
+        min: 0.0,
+      ),
+      redEnergyOnDashBump: _readDouble(
+        map,
+        'redEnergyOnDashBump',
+        fallback.redEnergyOnDashBump,
+        min: 0.0,
+      ),
+      maxDamageReductionPercent: _readDouble(
+        map,
+        'maxDamageReductionPercent',
+        fallback.maxDamageReductionPercent,
+        min: 0.0,
+        max: 95.0,
+      ),
+    );
+  }
+}
+
+class OverchargeConfig {
+  const OverchargeConfig({
+    this.energyCost = 30.0,
+    this.minRedEnergyRequired = 95.0,
+    this.durationSeconds = 30.0,
+    this.moveSpeedBonusPercent = 100.0,
+    this.attackSpeedBonusPercent = 100.0,
+  });
+
+  final double energyCost;
+  final double minRedEnergyRequired;
+  final double durationSeconds;
+  final double moveSpeedBonusPercent;
+  final double attackSpeedBonusPercent;
+
+  double get moveSpeedMultiplier => 1.0 + (moveSpeedBonusPercent / 100.0);
+  double get attackSpeedMultiplier => 1.0 + (attackSpeedBonusPercent / 100.0);
+
+  OverchargeConfig copyWith({
+    double? energyCost,
+    double? minRedEnergyRequired,
+    double? durationSeconds,
+    double? moveSpeedBonusPercent,
+    double? attackSpeedBonusPercent,
+  }) {
+    return OverchargeConfig(
+      energyCost: _clampMin(energyCost ?? this.energyCost, 0.0),
+      minRedEnergyRequired:
+          (minRedEnergyRequired ?? this.minRedEnergyRequired).clamp(0.0, 100.0),
+      durationSeconds: _clampMin(durationSeconds ?? this.durationSeconds, 1.0),
+      moveSpeedBonusPercent:
+          (moveSpeedBonusPercent ?? this.moveSpeedBonusPercent)
+              .clamp(0.0, 300.0),
+      attackSpeedBonusPercent:
+          (attackSpeedBonusPercent ?? this.attackSpeedBonusPercent)
+              .clamp(0.0, 300.0),
+    );
+  }
+
+  factory OverchargeConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    OverchargeConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return OverchargeConfig(
+      energyCost: _readDouble(map, 'energyCost', fallback.energyCost, min: 0.0),
+      minRedEnergyRequired: _readDouble(
+        map,
+        'minRedEnergyRequired',
+        fallback.minRedEnergyRequired,
+        min: 0.0,
+        max: 100.0,
+      ),
+      durationSeconds: _readDouble(
+        map,
+        'durationSeconds',
+        fallback.durationSeconds,
+        min: 1.0,
+      ),
+      moveSpeedBonusPercent: _readDouble(
+        map,
+        'moveSpeedBonusPercent',
+        fallback.moveSpeedBonusPercent,
+        min: 0.0,
+        max: 300.0,
+      ),
+      attackSpeedBonusPercent: _readDouble(
+        map,
+        'attackSpeedBonusPercent',
+        fallback.attackSpeedBonusPercent,
+        min: 0.0,
+        max: 300.0,
+      ),
+    );
+  }
+}
+
+class SonicAbilitiesConfig {
+  const SonicAbilitiesConfig({
+    this.maxRedEnergy = 100.0,
+    this.redEnergyDecayPerSecond = 0.1,
+    this.ultraSonicDash = const UltraSonicDashConfig(),
+    this.ultraSonicClap = const UltraSonicClapConfig(),
+    this.kineticArmor = const KineticArmorConfig(),
+    this.overcharge = const OverchargeConfig(),
+  });
+
+  final double maxRedEnergy;
+  final double redEnergyDecayPerSecond;
+  final UltraSonicDashConfig ultraSonicDash;
+  final UltraSonicClapConfig ultraSonicClap;
+  final KineticArmorConfig kineticArmor;
+  final OverchargeConfig overcharge;
+
+  SonicAbilitiesConfig copyWith({
+    double? maxRedEnergy,
+    double? redEnergyDecayPerSecond,
+    UltraSonicDashConfig? ultraSonicDash,
+    UltraSonicClapConfig? ultraSonicClap,
+    KineticArmorConfig? kineticArmor,
+    OverchargeConfig? overcharge,
+  }) {
+    return SonicAbilitiesConfig(
+      maxRedEnergy: _clampMin(maxRedEnergy ?? this.maxRedEnergy, 10.0),
+      redEnergyDecayPerSecond: _clampMin(
+        redEnergyDecayPerSecond ?? this.redEnergyDecayPerSecond,
+        0.0,
+      ),
+      ultraSonicDash: ultraSonicDash ?? this.ultraSonicDash,
+      ultraSonicClap: ultraSonicClap ?? this.ultraSonicClap,
+      kineticArmor: kineticArmor ?? this.kineticArmor,
+      overcharge: overcharge ?? this.overcharge,
+    );
+  }
+
+  factory SonicAbilitiesConfig.fromMap(
+    Map<dynamic, dynamic>? map,
+    SonicAbilitiesConfig fallback,
+  ) {
+    if (map == null) return fallback;
+    return SonicAbilitiesConfig(
+      maxRedEnergy: _readDouble(
+        map,
+        'maxRedEnergy',
+        fallback.maxRedEnergy,
+        min: 10.0,
+      ),
+      redEnergyDecayPerSecond: _readDouble(
+        map,
+        'redEnergyDecayPerSecond',
+        fallback.redEnergyDecayPerSecond,
+        min: 0.0,
+      ),
+      ultraSonicDash: UltraSonicDashConfig.fromMap(
+        _asMap(map['ultraSonicDash']),
+        fallback.ultraSonicDash,
+      ),
+      ultraSonicClap: UltraSonicClapConfig.fromMap(
+        _asMap(map['ultraSonicClap']),
+        fallback.ultraSonicClap,
+      ),
+      kineticArmor: KineticArmorConfig.fromMap(
+        _asMap(map['kineticArmor']),
+        fallback.kineticArmor,
+      ),
+      overcharge: OverchargeConfig.fromMap(
+        _asMap(map['overcharge']),
+        fallback.overcharge,
+      ),
+    );
+  }
+}
+
 class AbilitiesConfig {
   const AbilitiesConfig({
     this.maxEnergy = 100.0,
@@ -1465,6 +1917,7 @@ class AbilitiesConfig {
     this.fireChakram = const FireChakramConfig(),
     this.fireChain = const FireChainConfig(),
     this.fireSpirit = const FireSpiritConfig(),
+    this.sonicSet = const SonicAbilitiesConfig(),
   });
 
   final double maxEnergy;
@@ -1474,6 +1927,7 @@ class AbilitiesConfig {
   final FireChakramConfig fireChakram;
   final FireChainConfig fireChain;
   final FireSpiritConfig fireSpirit;
+  final SonicAbilitiesConfig sonicSet;
 
   AbilitiesConfig copyWith({
     double? maxEnergy,
@@ -1483,6 +1937,7 @@ class AbilitiesConfig {
     FireChakramConfig? fireChakram,
     FireChainConfig? fireChain,
     FireSpiritConfig? fireSpirit,
+    SonicAbilitiesConfig? sonicSet,
   }) {
     return AbilitiesConfig(
       maxEnergy: _clampMin(maxEnergy ?? this.maxEnergy, 10.0),
@@ -1495,6 +1950,7 @@ class AbilitiesConfig {
       fireChakram: fireChakram ?? this.fireChakram,
       fireChain: fireChain ?? this.fireChain,
       fireSpirit: fireSpirit ?? this.fireSpirit,
+      sonicSet: sonicSet ?? this.sonicSet,
     );
   }
 
@@ -1532,6 +1988,10 @@ class AbilitiesConfig {
       fireSpirit: FireSpiritConfig.fromMap(
         _asMap(map['fireSpirit']),
         fallback.fireSpirit,
+      ),
+      sonicSet: SonicAbilitiesConfig.fromMap(
+        _asMap(map['sonicSet']),
+        fallback.sonicSet,
       ),
     );
   }
@@ -2013,6 +2473,37 @@ abilities:
     speedRunMultiplier: ${_fmt(abilities.fireSpirit.speedRunMultiplier)}
     maxDistanceScreenFraction: ${_fmt(abilities.fireSpirit.maxDistanceScreenFraction)}
     radiusHeroMultiplier: ${_fmt(abilities.fireSpirit.radiusHeroMultiplier)}
+  sonicSet:
+    maxRedEnergy: ${_fmt(abilities.sonicSet.maxRedEnergy)}
+    redEnergyDecayPerSecond: ${_fmt(abilities.sonicSet.redEnergyDecayPerSecond)}
+    ultraSonicDash:
+      energyCost: ${_fmt(abilities.sonicSet.ultraSonicDash.energyCost)}
+      redEnergyGain: ${_fmt(abilities.sonicSet.ultraSonicDash.redEnergyGain)}
+      dashDistanceMultiplier: ${_fmt(abilities.sonicSet.ultraSonicDash.dashDistanceMultiplier)}
+      dashSpeedMultiplier: ${_fmt(abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier)}
+      holdRunSpeedMultiplier: ${_fmt(abilities.sonicSet.ultraSonicDash.holdRunSpeedMultiplier)}
+      holdEnergyCostPerSecond: ${_fmt(abilities.sonicSet.ultraSonicDash.holdEnergyCostPerSecond)}
+      holdTurnRateDegreesPerSecond: ${_fmt(abilities.sonicSet.ultraSonicDash.holdTurnRateDegreesPerSecond)}
+      bumpKnockbackDistance: ${_fmt(abilities.sonicSet.ultraSonicDash.bumpKnockbackDistance)}
+      bumpCooldownSeconds: ${_fmt(abilities.sonicSet.ultraSonicDash.bumpCooldownSeconds)}
+    ultraSonicClap:
+      energyCost: ${_fmt(abilities.sonicSet.ultraSonicClap.energyCost)}
+      redEnergyGain: ${_fmt(abilities.sonicSet.ultraSonicClap.redEnergyGain)}
+      durationSeconds: ${_fmt(abilities.sonicSet.ultraSonicClap.durationSeconds)}
+      damageTakenBonusPercent: ${_fmt(abilities.sonicSet.ultraSonicClap.damageTakenBonusPercent)}
+      radiusSpearRangeMultiplier: ${_fmt(abilities.sonicSet.ultraSonicClap.radiusSpearRangeMultiplier)}
+    kineticArmor:
+      energyCost: ${_fmt(abilities.sonicSet.kineticArmor.energyCost)}
+      durationSeconds: ${_fmt(abilities.sonicSet.kineticArmor.durationSeconds)}
+      redEnergyOnHit: ${_fmt(abilities.sonicSet.kineticArmor.redEnergyOnHit)}
+      redEnergyOnDashBump: ${_fmt(abilities.sonicSet.kineticArmor.redEnergyOnDashBump)}
+      maxDamageReductionPercent: ${_fmt(abilities.sonicSet.kineticArmor.maxDamageReductionPercent)}
+    overcharge:
+      energyCost: ${_fmt(abilities.sonicSet.overcharge.energyCost)}
+      minRedEnergyRequired: ${_fmt(abilities.sonicSet.overcharge.minRedEnergyRequired)}
+      durationSeconds: ${_fmt(abilities.sonicSet.overcharge.durationSeconds)}
+      moveSpeedBonusPercent: ${_fmt(abilities.sonicSet.overcharge.moveSpeedBonusPercent)}
+      attackSpeedBonusPercent: ${_fmt(abilities.sonicSet.overcharge.attackSpeedBonusPercent)}
 ''';
   }
 }

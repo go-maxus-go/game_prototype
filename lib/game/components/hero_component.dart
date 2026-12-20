@@ -30,6 +30,8 @@ class HeroComponent extends PositionComponent {
     hp = maxHp;
     maxEnergy = configGetter().abilities.maxEnergy;
     energy = maxEnergy;
+    maxRedEnergy = configGetter().abilities.sonicSet.maxRedEnergy;
+    redEnergy = 0.0;
     priority = position.y.round();
 
     combat.onEnterForwardSwing = _handleEnterForwardSwing;
@@ -53,7 +55,14 @@ class HeroComponent extends PositionComponent {
   late double maxEnergy;
   late double energy;
 
-  // Fire Shield (Ability U) state
+  // Active Ability Set (F1 = Fire, F2 = Sonic Redline)
+  AbilitySetType activeAbilitySet = AbilitySetType.fire;
+  late double maxRedEnergy;
+  double redEnergy = 0.0;
+
+  bool get hasRedEnergy => activeAbilitySet == AbilitySetType.sonic;
+
+  // Fire Shield (F1 Ability U) state
   double fireShieldRemaining = 0.0;
   double fireShieldMax = 0.0;
   double fireShieldDurationRemaining = 0.0;
@@ -62,6 +71,45 @@ class HeroComponent extends PositionComponent {
   bool get isFireShieldActive =>
       fireShieldRemaining > 0.0 && fireShieldDurationRemaining > 0.0;
   bool get isFullEnergy => energy >= maxEnergy - 0.01;
+
+  // F2 Sonic Redline abilities state
+  double _sonicDashRemainingDist = 0.0;
+  double _sonicAngleRadians = 0.0;
+  bool _isSonicRunning = false;
+  final Map<CombatTarget, double> _sonicBumpCooldowns =
+      <CombatTarget, double>{};
+
+  double kineticArmorDurationRemaining = 0.0;
+  double kineticArmorDurationMax = 0.0;
+
+  double overchargeDurationRemaining = 0.0;
+  double overchargeDurationMax = 0.0;
+
+  bool get isSonicDashing => _sonicDashRemainingDist > 0.0;
+  bool get isSonicRunning => _isSonicRunning;
+  bool get isSonicMoving => isSonicDashing || isSonicRunning;
+  double get sonicAngleRadians => _sonicAngleRadians;
+
+  bool get isKineticArmorActive => kineticArmorDurationRemaining > 0.0;
+  bool get isOverchargeActive => overchargeDurationRemaining > 0.0;
+
+  double get overchargeMoveSpeedMultiplier => isOverchargeActive
+      ? configGetter().abilities.sonicSet.overcharge.moveSpeedMultiplier
+      : 1.0;
+
+  double get overchargeAttackSpeedMultiplier => isOverchargeActive
+      ? configGetter().abilities.sonicSet.overcharge.attackSpeedMultiplier
+      : 1.0;
+
+  /// Percentage damage reduction (0.0..0.80) from Kinetic Armor:
+  /// `(redline energy / maxRedEnergy) * 80%`.
+  double get kineticArmorDamageReductionFraction {
+    if (!isKineticArmorActive || maxRedEnergy <= 0.0) return 0.0;
+    final armorCfg = configGetter().abilities.sonicSet.kineticArmor;
+    final ratio = (redEnergy / maxRedEnergy).clamp(0.0, 1.0);
+    return (ratio * (armorCfg.maxDamageReductionPercent / 100.0))
+        .clamp(0.0, 0.95);
+  }
 
   double _invulnTimer = 0.0;
   double _hurtFlashTimer = 0.0;
@@ -145,6 +193,13 @@ class HeroComponent extends PositionComponent {
     ..strokeWidth = 2.0;
   static final ui.Paint _fireShieldSpritePaint = ui.Paint()
     ..filterQuality = ui.FilterQuality.low;
+  static final ui.Paint _sonicSpritePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.none;
+  static final ui.Paint _sonicAuraStrokePaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 2.6;
+  static final ui.Paint _sonicAuraFillPaint = ui.Paint()
+    ..style = ui.PaintingStyle.fill;
 
   final ui.Path _backChevronPath = ui.Path();
   final ui.Path _arrowPath = ui.Path();
@@ -166,6 +221,13 @@ class HeroComponent extends PositionComponent {
     if (wasFullEnergy || energy > maxEnergy) {
       energy = maxEnergy;
     }
+
+    final newMaxRed = configGetter().abilities.sonicSet.maxRedEnergy;
+    maxRedEnergy = newMaxRed;
+    if (redEnergy > maxRedEnergy) {
+      redEnergy = maxRedEnergy;
+    }
+    _syncOverchargeSpeedMultipliers();
   }
 
   bool get isFullHp => hp >= maxHp - 0.01;
@@ -175,10 +237,178 @@ class HeroComponent extends PositionComponent {
     hp = maxHp;
     maxEnergy = configGetter().abilities.maxEnergy;
     energy = maxEnergy;
-    clearFireShield();
+    maxRedEnergy = configGetter().abilities.sonicSet.maxRedEnergy;
+    clearAllAbilityBuffs();
     _invulnTimer = 0.5;
     _hurtFlashTimer = 0.0;
     _healFlashTimer = 0.0;
+  }
+
+  void clearAllAbilityBuffs() {
+    clearFireShield();
+    clearSonicBuffs(resetRedEnergy: true);
+  }
+
+  void clearSonicBuffs({bool resetRedEnergy = true}) {
+    _sonicDashRemainingDist = 0.0;
+    _isSonicRunning = false;
+    _sonicBumpCooldowns.clear();
+    kineticArmorDurationRemaining = 0.0;
+    kineticArmorDurationMax = 0.0;
+    overchargeDurationRemaining = 0.0;
+    overchargeDurationMax = 0.0;
+    if (resetRedEnergy) {
+      redEnergy = 0.0;
+    }
+    _syncOverchargeSpeedMultipliers();
+  }
+
+  void _syncOverchargeSpeedMultipliers() {
+    combat.setExternalAttackSpeedMultiplier(overchargeAttackSpeedMultiplier);
+    movement.setExternalMoveSpeedMultiplier(overchargeMoveSpeedMultiplier);
+  }
+
+  /// Adds [amount] redline energy (F2 set only). Any points past [maxRedEnergy]
+  /// (including all points gained while Overcharge locks redline at 100) overflow
+  /// 1:1 into normal energy!
+  void addRedEnergy(double amount, {bool showPopup = false}) {
+    if (!hasRedEnergy || amount <= 0.0) return;
+
+    if (isOverchargeActive) {
+      redEnergy = maxRedEnergy;
+      restoreEnergy(amount, showPopup: showPopup);
+      return;
+    }
+
+    final headroom = math.max(0.0, maxRedEnergy - redEnergy);
+    final addedToRed = math.min(amount, headroom);
+    final overflow = amount - addedToRed;
+    redEnergy = math.min(maxRedEnergy, redEnergy + addedToRed);
+
+    if (showPopup && addedToRed >= 0.5) {
+      parent?.add(
+        FloatingTextComponent(
+          worldPos: position + Vector2(18, -88),
+          text: '+${addedToRed.toStringAsFixed(0)} RED',
+          color: const Color(0xFFEF4444),
+          fontSize: 12.5,
+          duration: 0.60,
+        ),
+      );
+    }
+
+    if (overflow > 0.0) {
+      restoreEnergy(overflow, showPopup: showPopup);
+    }
+  }
+
+  /// Training room helper: fills Redline energy to 100 immediately.
+  void fillRedEnergy() {
+    if (!hasRedEnergy) return;
+    redEnergy = maxRedEnergy;
+    parent?.add(
+      FloatingTextComponent(
+        worldPos: position + Vector2(0, -88),
+        text: 'REDLINE MAX (100)!',
+        color: const Color(0xFFF87171),
+        fontSize: 13.5,
+        duration: 0.70,
+      ),
+    );
+  }
+
+  /// Starts F2 Ability U: Ultra Sonic Dash (1.5x dash distance, 5x dash speed).
+  /// Holding U transitions smoothly into 2.5x run speed Sonic Run.
+  void startUltraSonicDash({
+    required double aimAngleRadians,
+    required bool holdU,
+  }) {
+    final cfg = configGetter();
+    final dashCfg = cfg.abilities.sonicSet.ultraSonicDash;
+
+    addRedEnergy(dashCfg.redEnergyGain);
+
+    _sonicAngleRadians = normalizeAngleRadians(aimAngleRadians);
+    _sonicDashRemainingDist =
+        cfg.hero.dashDistance * dashCfg.dashDistanceMultiplier;
+    _isSonicRunning = holdU;
+    _dashGhostCooldown = 0.0;
+
+    movement.cancelDashAndRun();
+    movement.setFacingAngle(_sonicAngleRadians);
+    if (!combat.isAttacking) {
+      combat.setFacingAngle(_sonicAngleRadians);
+    }
+
+    parent?.add(
+      SonicBurstVfx(
+        origin: position.clone(),
+        radius: 68.0,
+        sprites: sprites,
+        duration: 0.30,
+      ),
+    );
+  }
+
+  void stopSonicRun() {
+    _isSonicRunning = false;
+  }
+
+  /// Activates or refreshes F2 Ability O: Kinetic Armor (20s duration).
+  void activateKineticArmor() {
+    final armorCfg = configGetter().abilities.sonicSet.kineticArmor;
+    final wasActive = isKineticArmorActive;
+    kineticArmorDurationMax = armorCfg.durationSeconds;
+    kineticArmorDurationRemaining = armorCfg.durationSeconds;
+
+    parent?.add(
+      SonicBurstVfx(
+        origin: position.clone(),
+        radius: 72.0,
+        sprites: sprites,
+        duration: 0.34,
+        accentColor: const Color(0xFF22D3EE),
+      ),
+    );
+    parent?.add(
+      FloatingTextComponent(
+        worldPos: position + Vector2(0, -88),
+        text: wasActive ? 'KINETIC ARMOR REFRESHED!' : 'KINETIC ARMOR!',
+        color: const Color(0xFF38BDF8),
+        fontSize: 13.5,
+        duration: 0.75,
+      ),
+    );
+  }
+
+  /// Activates F2 Ability P: Overcharge (+100% move & attack speed for 30s,
+  /// locks red energy at 100, then resets red energy to 0 on expiry).
+  void activateOvercharge() {
+    final ocCfg = configGetter().abilities.sonicSet.overcharge;
+    overchargeDurationMax = ocCfg.durationSeconds;
+    overchargeDurationRemaining = ocCfg.durationSeconds;
+    redEnergy = maxRedEnergy;
+    _syncOverchargeSpeedMultipliers();
+
+    parent?.add(
+      SonicBurstVfx(
+        origin: position.clone(),
+        radius: 120.0,
+        sprites: sprites,
+        duration: 0.48,
+        accentColor: const Color(0xFFEF4444),
+        useElectroSprite: true,
+      ),
+    );
+    parent?.add(
+      FloatingTextComponent(
+        worldPos: position + Vector2(0, -94),
+        text: 'OVERCHARGE! 2x SPEED!',
+        color: const Color(0xFFF87171),
+        fontSize: 15.5,
+        duration: 0.95,
+      ),
+    );
   }
 
   /// Attempts to spend [cost] energy. Returns true if spent, false if insufficient.
@@ -288,6 +518,18 @@ class HeroComponent extends PositionComponent {
     if (amount <= 0 || _invulnTimer > 0) return;
 
     var remainingDamage = amount;
+
+    // Kinetic Armor (F2 Ability O): percentage DR = (redEnergy / maxRedEnergy) * 80%
+    // and grants +1 red energy when hit.
+    if (isKineticArmorActive) {
+      final dr = kineticArmorDamageReductionFraction;
+      if (dr > 0.0) {
+        remainingDamage = remainingDamage * (1.0 - dr);
+      }
+      final armorCfg = configGetter().abilities.sonicSet.kineticArmor;
+      addRedEnergy(armorCfg.redEnergyOnHit, showPopup: true);
+    }
+
     if (isFireShieldActive) {
       final absorbed = math.min(fireShieldRemaining, remainingDamage);
       fireShieldRemaining = math.max(0.0, fireShieldRemaining - absorbed);
@@ -541,6 +783,7 @@ class HeroComponent extends PositionComponent {
     double dt, {
     required Direction8? heldWasd,
     double? energyRegenOverridePerSecond,
+    bool holdSonicU = false,
   }) {
     if (_invulnTimer > 0) {
       _invulnTimer = math.max(0.0, _invulnTimer - dt);
@@ -553,12 +796,79 @@ class HeroComponent extends PositionComponent {
     }
 
     final cfg = configGetter();
-    // Passive energy regeneration (+1/s normally, or +50/s inside Training Room Energy Circle)
-    final effectiveRegen = energyRegenOverridePerSecond != null
-        ? math.max(cfg.abilities.energyRegenPerSecond, energyRegenOverridePerSecond)
-        : cfg.abilities.energyRegenPerSecond;
+    final sonicCfg = cfg.abilities.sonicSet;
+
+    // Update sonic bump cooldowns
+    if (_sonicBumpCooldowns.isNotEmpty) {
+      final expired = <CombatTarget>[];
+      _sonicBumpCooldowns.forEach((target, rem) {
+        final next = rem - dt;
+        if (next <= 0.0 || !target.isTargetAlive) {
+          expired.add(target);
+        } else {
+          _sonicBumpCooldowns[target] = next;
+        }
+      });
+      for (final t in expired) {
+        _sonicBumpCooldowns.remove(t);
+      }
+    }
+
+    if (!holdSonicU) {
+      _isSonicRunning = false;
+    }
+
+    // Passive energy regeneration (+1/s normally, or +50/s inside Training Room Energy Circle).
+    // While actively holding Sonic Run outside the Energy Circle, suppress base passive regen
+    // so Sonic Run cleanly consumes 1 energy/second.
+    final bool suppressBaseRegen =
+        _isSonicRunning && energyRegenOverridePerSecond == null;
+    final double effectiveRegen = energyRegenOverridePerSecond != null
+        ? math.max(
+            cfg.abilities.energyRegenPerSecond,
+            energyRegenOverridePerSecond,
+          )
+        : (suppressBaseRegen ? 0.0 : cfg.abilities.energyRegenPerSecond);
     if (energy < maxEnergy && effectiveRegen > 0) {
       energy = math.min(maxEnergy, energy + effectiveRegen * dt);
+    }
+
+    // Redline energy decay (0.1/s) and F2 buff timers
+    if (hasRedEnergy) {
+      if (isKineticArmorActive) {
+        kineticArmorDurationRemaining = math.max(
+          0.0,
+          kineticArmorDurationRemaining - dt,
+        );
+      }
+      if (isOverchargeActive) {
+        redEnergy = maxRedEnergy;
+        _syncOverchargeSpeedMultipliers();
+        overchargeDurationRemaining = math.max(
+          0.0,
+          overchargeDurationRemaining - dt,
+        );
+        if (overchargeDurationRemaining <= 0.0) {
+          overchargeDurationRemaining = 0.0;
+          overchargeDurationMax = 0.0;
+          redEnergy = 0.0;
+          _syncOverchargeSpeedMultipliers();
+          parent?.add(
+            FloatingTextComponent(
+              worldPos: position + Vector2(0, -86),
+              text: 'OVERCHARGE ENDED',
+              color: const Color(0xFF94A3B8),
+              fontSize: 13.0,
+              duration: 0.75,
+            ),
+          );
+        }
+      } else if (redEnergy > 0.0 && sonicCfg.redEnergyDecayPerSecond > 0.0) {
+        redEnergy = math.max(
+          0.0,
+          redEnergy - sonicCfg.redEnergyDecayPerSecond * dt,
+        );
+      }
     }
 
     // Active Fire Shield (U): tick duration + deal 30 DPS in sword attack radius
@@ -592,7 +902,16 @@ class HeroComponent extends PositionComponent {
 
     final arena = arenaGetter();
 
-    if (combat.canWalkNormally) {
+    if (isSonicDashing) {
+      _stepUltraSonicDash(dt, arena: arena, holdSonicU: holdSonicU);
+    } else if (_isSonicRunning) {
+      _stepUltraSonicRun(
+        dt,
+        arena: arena,
+        heldWasd: heldWasd,
+        holdSonicU: holdSonicU,
+      );
+    } else if (combat.canWalkNormally) {
       final moveDelta = movement.update(dt, movementLocked: false);
       combat.setFacingAngle(movement.facingAngleRadians);
       if (movement.isMovementDashing) {
@@ -642,6 +961,194 @@ class HeroComponent extends PositionComponent {
     _animTime += dt;
     final newP = position.y.round();
     if (priority != newP) priority = newP;
+  }
+
+  void _stepUltraSonicDash(
+    double dt, {
+    required RoomArena arena,
+    required bool holdSonicU,
+  }) {
+    final cfg = configGetter();
+    final dashCfg = cfg.abilities.sonicSet.ultraSonicDash;
+    final baseDashSpeed =
+        cfg.hero.dashDistance / math.max(0.01, cfg.hero.dashDuration);
+    final sonicDashSpeed =
+        baseDashSpeed *
+        dashCfg.dashSpeedMultiplier *
+        overchargeMoveSpeedMultiplier;
+
+    final maxStepDist = sonicDashSpeed * dt;
+    final moveDist = math.min(_sonicDashRemainingDist, maxStepDist);
+    final cosA = math.cos(_sonicAngleRadians);
+    final sinA = math.sin(_sonicAngleRadians);
+
+    // Sub-step so high-speed 5x sonic dash never tunnels through enemies or pillars
+    final subSteps = math.max(1, (moveDist / 18.0).ceil());
+    final subDist = moveDist / subSteps;
+    for (var s = 0; s < subSteps; s++) {
+      final desired = Vector2(
+        position.x + cosA * subDist,
+        position.y + sinA * subDist,
+      );
+      position.setFrom(arena.resolveMovement(desired, hitboxRadius));
+      _checkSonicEnemyBumps();
+    }
+
+    _sonicDashRemainingDist = math.max(0.0, _sonicDashRemainingDist - moveDist);
+    movement.setFacingAngle(_sonicAngleRadians);
+    if (!combat.isAttacking) {
+      combat.setFacingAngle(_sonicAngleRadians);
+    }
+
+    _dashGhostCooldown -= dt;
+    if (_dashGhostCooldown <= 0) {
+      _dashGhostCooldown = 0.016;
+      _spawnSonicGhost();
+    }
+
+    if (_sonicDashRemainingDist <= 0.001) {
+      _sonicDashRemainingDist = 0.0;
+      if (holdSonicU && energy > 0.0) {
+        _isSonicRunning = true;
+      } else {
+        _isSonicRunning = false;
+      }
+    }
+  }
+
+  void _stepUltraSonicRun(
+    double dt, {
+    required RoomArena arena,
+    required Direction8? heldWasd,
+    required bool holdSonicU,
+  }) {
+    final cfg = configGetter();
+    final dashCfg = cfg.abilities.sonicSet.ultraSonicDash;
+
+    if (!holdSonicU || energy <= 0.0) {
+      _isSonicRunning = false;
+      return;
+    }
+
+    // Consume 1 energy per second of holding U
+    final energyDrain = dashCfg.holdEnergyCostPerSecond * dt;
+    energy = math.max(0.0, energy - energyDrain);
+
+    // Slow drift-like steering toward held WASD direction
+    final startAngle = _sonicAngleRadians;
+    double appliedTurn = 0.0;
+    if (heldWasd != null) {
+      final diff = normalizeAngleRadians(heldWasd.angleRadians - startAngle);
+      final maxTurn =
+          (dashCfg.holdTurnRateDegreesPerSecond * math.pi / 180.0) * dt;
+      if (diff.abs() <= maxTurn) {
+        appliedTurn = diff;
+        _sonicAngleRadians = heldWasd.angleRadians;
+      } else {
+        appliedTurn = (diff >= 0 ? 1.0 : -1.0) * maxTurn;
+        _sonicAngleRadians = normalizeAngleRadians(startAngle + appliedTurn);
+      }
+    }
+    final moveAngle = normalizeAngleRadians(startAngle + appliedTurn * 0.5);
+
+    final speed =
+        cfg.hero.runSpeed *
+        dashCfg.holdRunSpeedMultiplier *
+        overchargeMoveSpeedMultiplier;
+    final moveDist = speed * dt;
+    final cosA = math.cos(moveAngle);
+    final sinA = math.sin(moveAngle);
+
+    final subSteps = math.max(1, (moveDist / 20.0).ceil());
+    final subDist = moveDist / subSteps;
+    for (var s = 0; s < subSteps; s++) {
+      final desired = Vector2(
+        position.x + cosA * subDist,
+        position.y + sinA * subDist,
+      );
+      position.setFrom(arena.resolveMovement(desired, hitboxRadius));
+      _checkSonicEnemyBumps();
+    }
+
+    movement.setFacingAngle(_sonicAngleRadians);
+    if (!combat.isAttacking) {
+      combat.setFacingAngle(_sonicAngleRadians);
+    }
+
+    _dashGhostCooldown -= dt;
+    if (_dashGhostCooldown <= 0) {
+      _dashGhostCooldown = 0.032;
+      _spawnSonicGhost();
+    }
+
+    if (energy <= 0.0) {
+      _isSonicRunning = false;
+    }
+  }
+
+  void _checkSonicEnemyBumps() {
+    final sonicCfg = configGetter().abilities.sonicSet;
+    final dashCfg = sonicCfg.ultraSonicDash;
+    final armorCfg = sonicCfg.kineticArmor;
+
+    for (final target in targetsGetter()) {
+      if (!target.isTargetAlive) continue;
+      if (_sonicBumpCooldowns.containsKey(target)) continue;
+
+      final bumpRange = hitboxRadius + target.bodyRadius + 10.0;
+      if (position.distanceToSquared(target.position) <=
+          bumpRange * bumpRange) {
+        _sonicBumpCooldowns[target] = dashCfg.bumpCooldownSeconds;
+        final delta = target.position - position;
+        final pushDir = delta.length > 0.01
+            ? delta.normalized()
+            : Vector2(
+                math.cos(_sonicAngleRadians),
+                math.sin(_sonicAngleRadians),
+              );
+        target.applyPushback(pushDir * dashCfg.bumpKnockbackDistance);
+
+        if (sprites.isLoaded) {
+          parent?.add(
+            SpriteSheetBurstVfx(
+              sheet: sprites.energySmackSheet,
+              frameCount: 8,
+              frameWidth: 128,
+              frameHeight: 96,
+              worldPos: target.position + Vector2(0, -24),
+              renderSize: Vector2(72, 54),
+              duration: 0.28,
+            ),
+          );
+        }
+
+        // Synergy with Kinetic Armor (O): +1 extra red energy per bumped enemy!
+        if (isKineticArmorActive) {
+          addRedEnergy(armorCfg.redEnergyOnDashBump, showPopup: true);
+        }
+      }
+    }
+  }
+
+  void _spawnSonicGhost() {
+    if (!sprites.isLoaded) return;
+    final img = sprites.knightImage(
+      isSonicDashing ? KnightSheet.roll : KnightSheet.run,
+    );
+    final col = ((_animTime * 28.0).floor()) % 15;
+    final row = Direction8.fromAngle(_sonicAngleRadians).spriteRow;
+    final src = ui.Rect.fromLTWH(col * 128.0, row * 128.0, 128, 128);
+    parent?.add(
+      DashGhostVfx(
+        sheet: img,
+        srcRect: src,
+        worldPos: position,
+        ghostColor: isOverchargeActive
+            ? const Color(0xFFF87171)
+            : const Color(0xFF38BDF8),
+        duration: 0.18,
+      ),
+    );
   }
 
   void _spawnMovementDashGhost() {
@@ -751,6 +1258,12 @@ class HeroComponent extends PositionComponent {
         ),
       );
       frameCol = combat.currentKnightAttackFrame;
+    } else if (isSonicDashing) {
+      sheetImg = sprites.knightImage(KnightSheet.roll);
+      frameCol = ((_animTime * 36.0).floor()) % 15;
+    } else if (_isSonicRunning) {
+      sheetImg = sprites.knightImage(KnightSheet.run);
+      frameCol = ((_animTime * 32.0).floor()) % 15;
     } else if (movement.isMovementDashing) {
       sheetImg = sprites.knightImage(KnightSheet.roll);
       frameCol = (movement.dashProgress * 14.99).floor().clamp(0, 14);
@@ -779,6 +1292,14 @@ class HeroComponent extends PositionComponent {
     // Render blazing Fire Shield dome/ring around the hero
     if (isFireShieldActive) {
       _renderFireShieldFront(canvas);
+    }
+
+    // Render F2 Kinetic Armor & Overcharge visual effects around hero
+    if (isOverchargeActive) {
+      _renderOverchargeAura(canvas);
+    }
+    if (isKineticArmorActive) {
+      _renderKineticArmorBubble(canvas);
     }
 
     // Compact overhead combo badge when chaining combos!
@@ -1042,5 +1563,65 @@ class HeroComponent extends PositionComponent {
       false,
       _fireShieldAuraStrokePaint,
     );
+  }
+
+  void _renderKineticArmorBubble(ui.Canvas canvas) {
+    final redFrac = maxRedEnergy > 0
+        ? (redEnergy / maxRedEnergy).clamp(0.0, 1.0)
+        : 0.0;
+    final pulse = 1.0 + math.sin(_animTime * 10.0) * 0.04;
+    final ringColor = Color.lerp(
+      const Color(0xFF38BDF8),
+      const Color(0xFFEF4444),
+      redFrac,
+    )!;
+
+    if (sprites.isLoaded) {
+      final frame = ((_animTime * 14.0).floor()) % 8;
+      final src = ui.Rect.fromLTWH(frame * 51.0, 0, 51, 47);
+      final w = 104.0 * pulse;
+      final h = w * (47.0 / 51.0);
+      _sonicSpritePaint.color = ui.Color.fromRGBO(255, 255, 255, 0.72);
+      canvas.drawImageRect(
+        sprites.energyShieldSheet,
+        src,
+        ui.Rect.fromCenter(center: const ui.Offset(0, -26.0), width: w, height: h),
+        _sonicSpritePaint,
+      );
+    }
+
+    _sonicAuraStrokePaint
+      ..strokeWidth = 2.5 + 1.5 * redFrac
+      ..color = ringColor.withValues(alpha: 0.55 + 0.40 * redFrac);
+    canvas.drawCircle(const ui.Offset(0, -26.0), 46.0 * pulse, _sonicAuraStrokePaint);
+  }
+
+  void _renderOverchargeAura(ui.Canvas canvas) {
+    final pulse = 0.5 + 0.5 * math.sin(_animTime * 16.0);
+    _sonicAuraFillPaint.color = const Color(
+      0xFFEF4444,
+    ).withValues(alpha: 0.14 + 0.08 * pulse);
+    canvas.drawCircle(const ui.Offset(0, -20.0), 56.0 + 6.0 * pulse, _sonicAuraFillPaint);
+
+    _sonicAuraStrokePaint
+      ..strokeWidth = 3.0
+      ..color = const Color(0xFFFCA5A5).withValues(alpha: 0.85);
+    canvas.drawCircle(const ui.Offset(0, -20.0), 52.0 + 4.0 * pulse, _sonicAuraStrokePaint);
+
+    if (sprites.isLoaded) {
+      final frame = ((_animTime * 16.0).floor()) % 9;
+      final src = ui.Rect.fromLTWH(frame * 128.0, 0, 128, 96);
+      _sonicSpritePaint.color = const ui.Color(0xBBFF6B6B);
+      canvas.drawImageRect(
+        sprites.electroShockSheet,
+        src,
+        ui.Rect.fromCenter(
+          center: const ui.Offset(0, -34.0),
+          width: 132.0,
+          height: 99.0,
+        ),
+        _sonicSpritePaint,
+      );
+    }
   }
 }

@@ -49,6 +49,9 @@ class SpriteBank {
   late final ui.Image fireRingSheet;
   late final ui.Image fireFlameSheet;
   late final ui.Image fireSpiritSheet;
+  late final ui.Image energyShieldSheet;
+  late final ui.Image electroShockSheet;
+  late final ui.Image energySmackSheet;
 
   // Pre-baked seamless repeating floor shaders (1 draw call for any arena size!)
   late final ui.Image _trainingFloorTile;
@@ -88,6 +91,9 @@ class SpriteBank {
     fireRingSheet = await _images.load('vfx/fire_ring_sheet.png');
     fireFlameSheet = await _images.load('vfx/fire_flame_sheet.png');
     fireSpiritSheet = await _images.load('vfx/fire_spirit_sheet.png');
+    energyShieldSheet = await _images.load('vfx/energy_shield.png');
+    electroShockSheet = await _images.load('vfx/electro_shock.png');
+    energySmackSheet = await _images.load('vfx/energy_smack.png');
 
     portalPadSprite = Sprite(
       props,
