@@ -6,36 +6,37 @@ import '../config/game_config.dart';
 import 'combat_controller.dart';
 import 'movement_controller.dart';
 
-/// Current CGaz / Virtual Camera acceleration zone during Quake 3 skating.
+/// Current Virtual Camera acceleration zone during Roller-Blade skating.
 enum SkateZone {
   idle('GLIDE'),
-  deadZone('DEAD ZONE'),
+  deadZone('CRUISE'),
   sweetSpot('SWEET SPOT!'),
-  overTurn('OVER-TURN'),
+  overTurn('OVERSHOT'),
   braking('BRAKE');
 
   const SkateZone(this.label);
   final String label;
 }
 
-/// World-space WASD Quake 3 Virtual Camera + CGaz Sweet Spot movement controller.
+/// World-space WASD Shrinking Sweet-Spot Roller-Blade movement controller.
 ///
 /// Separates two independent directions:
 /// 1. [headingAngleRadians] — actual velocity vector direction.
 /// 2. [virtualCameraAngleRadians] — independent Virtual Camera / push needle.
 ///
-/// World-space WASD controls (`W` = North, `S` = South, `A` = West/left, `D` = East/right):
-/// - Pressing forward along your velocity (e.g. `W` going North, `S` going South):
-///   accelerates up to `1.5x` run speed, and pulls the Virtual Camera needle gently
-///   inward toward your velocity while still accelerating inside the green Sweet Spot!
-/// - Pressing diagonally (e.g. `W+A`/`W+D` going North, `S+A`/`S+D` going South):
-///   steers the Virtual Camera needle smoothly into the low/mid-speed Sweet Spot.
-/// - Pressing sideways (`60°..135°` off velocity, e.g. `A`/`D` going North or South,
-///   `W`/`S` going East or West): swings the Virtual Camera needle faster out toward
-///   ±92° on that side for high-speed strafing with **zero speed loss**.
-/// - Feathering sideways + forward (e.g. `A` + `W` going North, `A` + `S` going South)
-///   hovers the needle inside the narrowing green Sweet Spot for maximum uncapped speed!
-/// - Pressing opposite to your velocity (`> 135°`) performs a roller-blade brake.
+/// World-space WASD controls (`W` = North, `S` = South, `A` = West, `D` = East):
+/// - Works identically across all 8 directions, including diagonals!
+///   - Example East (`D`): alternate `W+D` and `S+D` to weave across the sweet spot.
+///   - Example North (`W`): alternate `W+A` and `W+D`.
+///   - Example North-East (`W+D`): alternate `W`, `W+D`, and `D` so net travel stays NE!
+/// - Shrinking Sweet Spot (`0° .. outerEdge`, always `< 45°`):
+///   - Starts at `maxSweetSpotDegrees` (`40°`) at base speed (`1.5x` run = `495 px/s`).
+///   - Shrinks smoothly toward `0°` as speed increases (`~10°` at `1000 px/s`).
+///   - Acceleration ramps steeply toward the outer edge: rapid shallow spamming
+///     near `0°` gives tiny speed gain; riding right near the outer edge gives peak boost!
+///   - Passing past the outer edge (`OVERSHOT`) gives `0` extra acceleration and
+///     `0` slowdown — speed stays constant while curving smoothly!
+/// - Pressing opposite to velocity (`> 135°`) performs a roller-blade brake.
 class QuakeSkateController {
   QuakeSkateController({required this._config});
 
@@ -66,17 +67,28 @@ class QuakeSkateController {
   bool get isActivelyPumping => currentZone == SkateZone.sweetSpot;
   bool get isBraking => currentZone == SkateZone.braking;
 
-  /// Current minimum angle (dead-zone half-angle in radians) required to gain
-  /// speed. Grows smoothly toward 90° as speed increases!
-  double currentMinAngleRadians = 18.0 * (math.pi / 180.0);
+  /// Inner start of the sweet spot (`0°` in the shrinking-wedge model).
+  double currentMinAngleRadians = 0.0;
 
-  /// Outer edge of the green Sweet Spot band in radians (shrinks toward 90° as speed increases).
-  double currentSweetSpotOuterRadians = 62.0 * (math.pi / 180.0);
+  /// Outer edge of the green Sweet Spot wedge in radians (`40°` at base speed,
+  /// shrinking smoothly toward `0°` as speed increases).
+  double currentSweetSpotOuterRadians = 40.0 * (math.pi / 180.0);
 
   double get currentMinAngleDegrees =>
       currentMinAngleRadians * (180.0 / math.pi);
   double get currentSweetSpotOuterDegrees =>
       currentSweetSpotOuterRadians * (180.0 / math.pi);
+
+  /// Normalized `[0..1]` position of the needle inside the current sweet spot
+  /// (`0` = straight ahead, `1` = razor outer peak edge).
+  double get currentSweetSpotProgress {
+    if (currentZone != SkateZone.sweetSpot ||
+        currentSweetSpotOuterRadians <= 1e-6) {
+      return 0.0;
+    }
+    return (cameraOffsetRadians.abs() / currentSweetSpotOuterRadians)
+        .clamp(0.0, 1.0);
+  }
 
   /// Relative turn capability at current speed (1.0 at base speed, shrinks as speed grows).
   double get currentTurnScale {
@@ -157,21 +169,22 @@ class QuakeSkateController {
     final skate = _config.quakeSkate;
     final baseSpeed = _baseSpeed(externalMoveSpeedMultiplier);
     final speed = velocity.length;
-    final minFloorRad = skate.minDeadZoneDegrees * (math.pi / 180.0);
-    const maxMinRad = 88.5 * (math.pi / 180.0);
-    const ninetyRad = math.pi * 0.5;
+    final maxSweetRad = skate.maxSweetSpotDegrees * (math.pi / 180.0);
+    const double minOuterFloorRad = 0.5 * (math.pi / 180.0);
 
-    final quakeMinRad = speed > baseSpeed
-        ? math.acos((baseSpeed / speed).clamp(0.0, 1.0))
-        : 0.0;
-    currentMinAngleRadians = math.min(
-      maxMinRad,
-      math.max(minFloorRad, quakeMinRad),
-    );
-    currentSweetSpotOuterRadians = math.min(
-      89.5 * (math.pi / 180.0),
-      currentMinAngleRadians +
-          (ninetyRad - currentMinAngleRadians) * skate.sweetSpotWidthFactor,
+    final shrinkRatio = speed > baseSpeed
+        ? math
+              .pow(
+                (baseSpeed / speed).clamp(0.0, 1.0),
+                skate.sweetSpotShrinkPower,
+              )
+              .toDouble()
+        : 1.0;
+
+    currentMinAngleRadians = 0.0;
+    currentSweetSpotOuterRadians = math.max(
+      minOuterFloorRad,
+      maxSweetRad * shrinkRatio,
     );
   }
 
@@ -262,8 +275,8 @@ class QuakeSkateController {
     final wishOffset = normalizeAngleRadians(wishAngle - velAngle);
     final absWishOffset = wishOffset.abs();
 
-    const double forwardThresholdRad = 25.0 * (math.pi / 180.0);
-    const double diagonalThresholdRad = 52.0 * (math.pi / 180.0);
+    const double forwardThresholdRad = 20.0 * (math.pi / 180.0);
+    const double adjacentThresholdRad = 55.0 * (math.pi / 180.0);
     const double brakeThresholdRad = 135.0 * (math.pi / 180.0);
 
     // 3. Opposite direction (> 135° behind velocity) -> intentional brake!
@@ -288,10 +301,11 @@ class QuakeSkateController {
       return velocity * dt;
     }
 
-    // 4. World-space Virtual Camera steering:
-    // - Forward key (< 25° off vel): pulls needle gently inward (enables A+W / A+S feathering!)
-    // - Diagonal key (25°..60°): rotates needle smoothly toward the diagonal (low/mid-speed weave)
-    // - Sideways key (60°..135°): swings needle fast out to ±maxOffset (high-speed sweet spot, 0 slowdown!)
+    // 4. World-space Virtual Camera steering (works symmetrically across all 8 directions,
+    //    including diagonals such as W+D with adjacent W / D!):
+    // - Forward key (< 20° off vel): recenters needle smoothly toward 0° & ramps up to baseSpeed
+    // - Adjacent ±45° key (20°..55°): sweeps needle across the < 45° shrinking sweet spot!
+    // - Wide cornering key (55°..135°): turns needle faster for sharp corners with zero slowdown!
     final double targetCamOffset;
     final double camRateDeg;
     final bool canRampBaseSpeed;
@@ -300,12 +314,12 @@ class QuakeSkateController {
       targetCamOffset = wishOffset;
       camRateDeg = skate.wCameraRecenterRateDegreesPerSecond;
       canRampBaseSpeed = true;
-    } else if (absWishOffset < diagonalThresholdRad) {
+    } else if (absWishOffset <= adjacentThresholdRad) {
       targetCamOffset = wishOffset.clamp(-maxOffsetRad, maxOffsetRad);
       camRateDeg = skate.waCameraTurnRateDegreesPerSecond;
       canRampBaseSpeed = true;
     } else {
-      targetCamOffset = (wishOffset >= 0.0 ? 1.0 : -1.0) * maxOffsetRad;
+      targetCamOffset = wishOffset.clamp(-maxOffsetRad, maxOffsetRad);
       camRateDeg = skate.adCameraTurnRateDegreesPerSecond;
       canRampBaseSpeed = false;
     }
@@ -334,12 +348,12 @@ class QuakeSkateController {
         camOffset.sign * math.min(absCamOffset, velTurnRateRad * dt);
     final nextVelAngle = normalizeAngleRadians(velAngle + velTurnStep);
 
-    // Evaluate live CGaz sweet spot angle relative to the updated velocity!
+    // Evaluate live shrinking sweet-spot angle relative to the updated velocity!
     _refreshCgazAngles(externalMoveSpeedMultiplier);
     final effectiveOffset = normalizeAngleRadians(nextCamAngle - nextVelAngle);
     final absEffectiveOffset = effectiveOffset.abs();
 
-    // Step C: Uncapped Quake 3 CGaz Acceleration!
+    // Step C: Uncapped Shrinking Sweet-Spot Acceleration!
     var nextSpeed = speed;
     if (canRampBaseSpeed && nextSpeed < effectiveBaseTarget) {
       nextSpeed = math.min(
@@ -348,22 +362,23 @@ class QuakeSkateController {
       );
     }
 
-    if (absEffectiveOffset < currentMinAngleRadians) {
+    const double straightEpsilonRad = 0.25 * (math.pi / 180.0);
+    if (absEffectiveOffset <= straightEpsilonRad) {
       currentZone = SkateZone.deadZone;
       currentAccelEfficiency = 0.0;
     } else if (absEffectiveOffset <= currentSweetSpotOuterRadians) {
       currentZone = SkateZone.sweetSpot;
-      final span = math.max(
-        0.01,
-        currentSweetSpotOuterRadians - currentMinAngleRadians,
-      );
-      final t = ((absEffectiveOffset - currentMinAngleRadians) / span)
+      final progress = (absEffectiveOffset / currentSweetSpotOuterRadians)
           .clamp(0.0, 1.0);
-      // Peak 100% power right on the razor inner edge of the green band!
-      currentAccelEfficiency = 1.0 - 0.35 * t;
+      // Edge-weighted skill ramp: shallow spamming near 0° gives tiny gain;
+      // riding right near the shrinking outer edge gives 100% peak power!
+      currentAccelEfficiency = math
+          .pow(progress, skate.sweetSpotRampExponent)
+          .toDouble();
     } else {
+      // Past the sweet spot: 0 acceleration and 0 slowdown (speed stays unchanged)!
       currentZone = SkateZone.overTurn;
-      currentAccelEfficiency = skate.overturnAccelFactor;
+      currentAccelEfficiency = 0.0;
     }
 
     if (!applyOffTrackFriction && currentAccelEfficiency > 0.0) {

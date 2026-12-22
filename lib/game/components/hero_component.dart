@@ -1617,99 +1617,145 @@ class HeroComponent extends PositionComponent {
     final velAngle = quakeSkate.headingAngleRadians;
     final camAngle = quakeSkate.virtualCameraAngleRadians;
     final camOffset = quakeSkate.cameraOffsetRadians;
-    final minAng = quakeSkate.currentMinAngleRadians;
     final sweetOuter = quakeSkate.currentSweetSpotOuterRadians;
-    final maxOff =
-        configGetter().quakeSkate.maxCameraOffsetDegrees * (math.pi / 180.0);
+    final maxSweetRef =
+        configGetter().quakeSkate.maxSweetSpotDegrees * (math.pi / 180.0);
     final zone = quakeSkate.currentZone;
+    final eff = quakeSkate.currentAccelEfficiency.clamp(0.0, 1.0);
 
-    // 1. Center gray Dead Zone arc
-    _cgazArcPaint
-      ..strokeWidth = 4.5
-      ..color = const Color(0x6694A3B8);
-    canvas.drawArc(
-      _cgazArcRect,
-      velAngle - minAng,
-      minAng * 2.0,
-      false,
-      _cgazArcPaint,
-    );
-
-    // 2. Left & Right Sweet Spot green bands (brighter & thicker when needle is inside!)
-    final sweetSpan = math.max(0.02, sweetOuter - minAng);
-    final leftLit = zone == SkateZone.sweetSpot && camOffset < 0.0;
-    final rightLit = zone == SkateZone.sweetSpot && camOffset > 0.0;
-
-    // Left Sweet Spot
-    _cgazArcPaint
-      ..strokeWidth = leftLit ? 9.5 : 6.0
-      ..color = leftLit
-          ? const Color(0xEE4ADE80)
-          : const Color(0x9910B981);
-    canvas.drawArc(
-      _cgazArcRect,
-      velAngle - sweetOuter,
-      sweetSpan,
-      false,
-      _cgazArcPaint,
-    );
-
-    // Right Sweet Spot
-    _cgazArcPaint
-      ..strokeWidth = rightLit ? 9.5 : 6.0
-      ..color = rightLit
-          ? const Color(0xEE4ADE80)
-          : const Color(0x9910B981);
-    canvas.drawArc(
-      _cgazArcRect,
-      velAngle + minAng,
-      sweetSpan,
-      false,
-      _cgazArcPaint,
-    );
-
-    // 3. Outer Over-Turn amber bands (past sweet spot up to max camera offset)
-    final overSpan = math.max(0.0, maxOff - sweetOuter);
-    if (overSpan > 0.01) {
+    // 1. Subtle outer reference arc (±45° neutral zone) so the player immediately
+    //    sees how narrow the shrinking green sweet spot has become!
+    const double fortyFiveRad = 45.0 * (math.pi / 180.0);
+    final outerRefSpan = math.max(0.0, math.max(fortyFiveRad, maxSweetRef) - sweetOuter);
+    if (outerRefSpan > 0.01) {
+      final overLeft = zone == SkateZone.overTurn && camOffset < 0.0;
+      final overRight = zone == SkateZone.overTurn && camOffset > 0.0;
       _cgazArcPaint
-        ..strokeWidth = 4.0
-        ..color = const Color(0x66F59E0B);
+        ..strokeWidth = overLeft ? 5.5 : 3.8
+        ..color = overLeft
+            ? const Color(0xAA94A3B8)
+            : const Color(0x4464748B);
       canvas.drawArc(
         _cgazArcRect,
-        velAngle - maxOff,
-        overSpan,
+        velAngle - math.max(fortyFiveRad, maxSweetRef),
+        outerRefSpan,
         false,
         _cgazArcPaint,
       );
+      _cgazArcPaint
+        ..strokeWidth = overRight ? 5.5 : 3.8
+        ..color = overRight
+            ? const Color(0xAA94A3B8)
+            : const Color(0x4464748B);
       canvas.drawArc(
         _cgazArcRect,
         velAngle + sweetOuter,
-        overSpan,
+        outerRefSpan,
         false,
         _cgazArcPaint,
       );
     }
 
+    // 2. Left & Right shrinking Sweet-Spot wedges (0° -> ±sweetOuter)
+    //    Inner 70% = emerald green (gentle ramp), outer 30% = bright lime-gold (PEAK edge!)
+    final leftLit = zone == SkateZone.sweetSpot && camOffset < 0.0;
+    final rightLit = zone == SkateZone.sweetSpot && camOffset > 0.0;
+    final innerSpan = sweetOuter * 0.70;
+    final peakSpan = sweetOuter * 0.30;
+
+    // Left inner emerald
+    _cgazArcPaint
+      ..strokeWidth = leftLit ? (6.5 + 3.5 * eff) : 5.5
+      ..color = leftLit
+          ? Color.lerp(const Color(0xCC34D399), const Color(0xFFBEF264), eff)!
+          : const Color(0x8810B981);
+    canvas.drawArc(
+      _cgazArcRect,
+      velAngle - innerSpan,
+      innerSpan,
+      false,
+      _cgazArcPaint,
+    );
+    // Left outer peak tip (maximum acceleration zone!)
+    _cgazArcPaint
+      ..strokeWidth = leftLit ? (8.0 + 4.0 * eff) : 7.0
+      ..color = leftLit
+          ? const Color(0xFFFDE047)
+          : const Color(0xCC4ADE80);
+    canvas.drawArc(
+      _cgazArcRect,
+      velAngle - sweetOuter,
+      peakSpan,
+      false,
+      _cgazArcPaint,
+    );
+
+    // Right inner emerald
+    _cgazArcPaint
+      ..strokeWidth = rightLit ? (6.5 + 3.5 * eff) : 5.5
+      ..color = rightLit
+          ? Color.lerp(const Color(0xCC34D399), const Color(0xFFBEF264), eff)!
+          : const Color(0x8810B981);
+    canvas.drawArc(
+      _cgazArcRect,
+      velAngle,
+      innerSpan,
+      false,
+      _cgazArcPaint,
+    );
+    // Right outer peak tip (maximum acceleration zone!)
+    _cgazArcPaint
+      ..strokeWidth = rightLit ? (8.0 + 4.0 * eff) : 7.0
+      ..color = rightLit
+          ? const Color(0xFFFDE047)
+          : const Color(0xCC4ADE80);
+    canvas.drawArc(
+      _cgazArcRect,
+      velAngle + innerSpan,
+      peakSpan,
+      false,
+      _cgazArcPaint,
+    );
+
+    // 3. Crisp bright peak boundary ticks right at ±sweetOuter
+    _cgazNeedlePaint
+      ..strokeWidth = 2.2
+      ..color = const Color(0xEEFEF08A);
+    for (final sign in const [-1.0, 1.0]) {
+      final edgeAngle = velAngle + sign * sweetOuter;
+      final cosE = math.cos(edgeAngle);
+      final sinE = math.sin(edgeAngle);
+      canvas.drawLine(
+        ui.Offset(cosE * 49.0, sinE * 49.0),
+        ui.Offset(cosE * 63.0, sinE * 63.0),
+        _cgazNeedlePaint,
+      );
+    }
+
     // 4. Virtual Camera needle + glowing tip dot
     final needleColor = switch (zone) {
-      SkateZone.sweetSpot => const Color(0xFFFEF08A),
-      SkateZone.overTurn => const Color(0xFFFB923C),
+      SkateZone.sweetSpot => Color.lerp(
+        const Color(0xFF86EFAC),
+        const Color(0xFFFEF08A),
+        eff,
+      )!,
+      SkateZone.overTurn => const Color(0xFFCBD5E1),
       SkateZone.braking => const Color(0xFFEF4444),
       SkateZone.deadZone || SkateZone.idle => const Color(0xFFFDE047),
     };
     final cosC = math.cos(camAngle);
     final sinC = math.sin(camAngle);
     final innerPt = ui.Offset(cosC * 24.0, sinC * 24.0);
-    final tipPt = ui.Offset(cosC * 64.0, sinC * 64.0);
+    final tipPt = ui.Offset(cosC * 65.0, sinC * 65.0);
     _cgazNeedlePaint
-      ..strokeWidth = zone == SkateZone.sweetSpot ? 3.4 : 2.6
+      ..strokeWidth = zone == SkateZone.sweetSpot ? (2.8 + 1.4 * eff) : 2.6
       ..color = needleColor;
     canvas.drawLine(innerPt, tipPt, _cgazNeedlePaint);
 
     _cgazTipFillPaint.color = needleColor;
     canvas.drawCircle(
       tipPt,
-      zone == SkateZone.sweetSpot ? 5.2 : 4.2,
+      zone == SkateZone.sweetSpot ? (4.4 + 1.6 * eff) : 4.2,
       _cgazTipFillPaint,
     );
     canvas.drawCircle(tipPt, 5.0, _targetDotStrokePaint);

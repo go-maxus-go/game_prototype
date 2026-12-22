@@ -3808,124 +3808,127 @@ void main() {
   });
 
   group('Quake 3 Roller-Blade Movement (Space) & Race Track Room', () {
-    test('Virtual Camera + CGaz Sweet Spot: W reaches 1.5x run, WA/WD and A/D accelerate uncapped with zero A/D slowdown, A+W hovering beats A<->D swinging, and sweet spot narrows with speed', () {
+    test('Shrinking <45° Sweet Spot: D reaches 495 px/s, narrows 40°->~10° at 1000 px/s, outer edge beats rapid spam, overshoot holds speed constant, and diagonal NE (W+D) accelerates with W / W+D / D', () {
       final cfg = GameConfig.defaults();
       final skate = QuakeSkateController(config: cfg);
-      skate.reset(facingAngleRadians: Direction8.north.angleRadians);
+      skate.reset(facingAngleRadians: Direction8.east.angleRadians);
       final expectedBase = cfg.hero.runSpeed * 1.5; // 495 px/s
 
-      // 1. Hold W straight for 2s -> accelerates up to 1.5x run speed (495) and stays in deadZone
+      // 1. Hold D straight for 2s -> accelerates up to 1.5x run speed (495) and stays in CRUISE (deadZone)
       for (var i = 0; i < 100; i++) {
-        skate.update(0.02, heldMask: WasdBits.w);
+        skate.update(0.02, heldMask: WasdBits.d);
       }
       expect(skate.currentSpeed, closeTo(expectedBase, 2.0));
       expect(skate.currentZone, SkateZone.deadZone);
       expect(skate.cameraOffsetRadians.abs(), closeTo(0.0, 1e-4));
 
-      // Record low-speed CGaz sweet spot width
-      final minAngLow = skate.currentMinAngleDegrees;
-      final sweetWidthLow =
-          skate.currentSweetSpotOuterDegrees - skate.currentMinAngleDegrees;
-      expect(minAngLow, closeTo(18.0, 0.5));
-      expect(sweetWidthLow, greaterThan(40.0));
+      // At base speed (495 px/s), sweet spot spans 0° -> 40° (< 45°)
+      expect(skate.currentMinAngleDegrees, closeTo(0.0, 1e-6));
+      expect(skate.currentSweetSpotOuterDegrees, closeTo(40.0, 0.2));
 
-      // 2. Hold W+D -> rotates Virtual Camera into right green Sweet Spot and accelerates past 1.5x run!
-      for (var i = 0; i < 15; i++) {
-        skate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
-      }
-      expect(skate.currentZone, SkateZone.sweetSpot);
-      expect(skate.currentSpeed, greaterThan(expectedBase + 40.0));
-
-      // 3. Pure A/D at high speed rotates camera faster and NEVER decreases speed!
-      skate.velocity.setValues(0.0, -1100.0);
+      // 2. At 1000 px/s, sweet spot shrinks from 40° down to ~10° (40 * (495/1000)^2 ≈ 9.8°),
+      //    and at 1500 px/s it narrows even further toward 0°!
       skate.seedFromVelocity(
-        Vector2(0.0, -1100.0),
-        fallbackHeading: Direction8.north.angleRadians,
+        Vector2(1000.0, 0.0),
+        fallbackHeading: Direction8.east.angleRadians,
       );
-      final minAngHigh = skate.currentMinAngleDegrees;
-      final sweetWidthHigh =
-          skate.currentSweetSpotOuterDegrees - skate.currentMinAngleDegrees;
-      // Higher speed -> larger min angle & narrower green sweet spot!
-      expect(minAngHigh, greaterThan(minAngLow + 35.0));
-      expect(sweetWidthHigh, lessThan(sweetWidthLow * 0.5));
+      final outerAt1000 = skate.currentSweetSpotOuterDegrees;
+      expect(outerAt1000, closeTo(9.8, 0.4));
 
-      var prevSpeed = skate.currentSpeed;
+      skate.seedFromVelocity(
+        Vector2(1500.0, 0.0),
+        fallbackHeading: Direction8.east.angleRadians,
+      );
+      expect(skate.currentSweetSpotOuterDegrees, lessThan(5.0));
+
+      // 3. Skill ramp: rapid shallow D+W <-> D+S spamming gives tiny gain, while
+      //    sweeping near the outer edge of the sweet spot gives MUCH faster acceleration!
+      final spamSkate = QuakeSkateController(config: cfg)
+        ..seedFromVelocity(
+          Vector2(expectedBase, 0.0),
+          fallbackHeading: Direction8.east.angleRadians,
+        );
       for (var i = 0; i < 40; i++) {
-        skate.update(0.02, heldMask: WasdBits.a);
-        expect(skate.currentSpeed, greaterThanOrEqualTo(prevSpeed - 1e-3));
-        prevSpeed = skate.currentSpeed;
+        // Rapid 1-frame alternation keeps needle very close to 0°
+        final mask = i.isEven
+            ? (WasdBits.w | WasdBits.d)
+            : (WasdBits.s | WasdBits.d);
+        spamSkate.update(0.02, heldMask: mask);
       }
-      expect(skate.currentSpeed, greaterThan(1100.0));
+      final spamGain = spamSkate.currentSpeed - expectedBase;
+      expect(spamGain, greaterThan(0.0)); // still accelerates slightly!
 
-      // 4. Pro technique: Hovering inside the left Sweet Spot by alternating sideways & forward
-      //    keys (rolling world-space WASD naturally as velocity curves) beats swinging across the dead zone!
-      int dirToMask(Direction8 dir) {
-        switch (dir) {
-          case Direction8.north:
-            return WasdBits.w;
-          case Direction8.northEast:
-            return WasdBits.w | WasdBits.d;
-          case Direction8.east:
-            return WasdBits.d;
-          case Direction8.southEast:
-            return WasdBits.s | WasdBits.d;
-          case Direction8.south:
-            return WasdBits.s;
-          case Direction8.southWest:
-            return WasdBits.s | WasdBits.a;
-          case Direction8.west:
-            return WasdBits.a;
-          case Direction8.northWest:
-            return WasdBits.w | WasdBits.a;
+      final edgeSkate = QuakeSkateController(config: cfg)
+        ..seedFromVelocity(
+          Vector2(expectedBase, 0.0),
+          fallbackHeading: Direction8.east.angleRadians,
+        );
+      // Hold W+D for 0.30s -> needle climbs near the 40° outer peak edge, then alternate S+D
+      for (var i = 0; i < 40; i++) {
+        final mask = (i < 16)
+            ? (WasdBits.w | WasdBits.d)
+            : (WasdBits.s | WasdBits.d);
+        edgeSkate.update(0.02, heldMask: mask);
+      }
+      final edgeGain = edgeSkate.currentSpeed - expectedBase;
+      expect(edgeGain, greaterThan(spamGain * 8.0));
+
+      // 4. Overshooting past the sweet spot (angle > outerEdge) gives 0 accel AND 0 slowdown (speed stays constant!)
+      final overSkate = QuakeSkateController(config: cfg)
+        ..seedFromVelocity(
+          Vector2(1000.0, 0.0),
+          fallbackHeading: Direction8.east.angleRadians,
+        );
+      // Sweep needle past ~10° outer edge with W+D (target 45°), then confirm overTurn keeps speed exact
+      for (var i = 0; i < 15; i++) {
+        overSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
+      }
+      expect(overSkate.currentZone, SkateZone.overTurn);
+      expect(overSkate.currentAccelEfficiency, closeTo(0.0, 1e-6));
+      final speedAtOvershoot = overSkate.currentSpeed;
+      for (var i = 0; i < 10; i++) {
+        overSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
+        expect(overSkate.currentZone, SkateZone.overTurn);
+        expect(overSkate.currentSpeed, closeTo(speedAtOvershoot, 1e-3));
+      }
+
+      // 5. Diagonal North-East (W+D) acceleration by alternating W, W+D, and D!
+      //    Net direction stays North-East (vx > 0, vy < 0) while speed climbs well past 495 px/s!
+      final neSkate = QuakeSkateController(config: cfg);
+      neSkate.reset(facingAngleRadians: Direction8.northEast.angleRadians);
+      // Launch NE to base speed with W+D
+      for (var i = 0; i < 60; i++) {
+        neSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
+      }
+      expect(neSkate.currentSpeed, closeTo(expectedBase, 2.0));
+
+      // Alternate W -> W+D -> D -> W+D symmetrically around NE!
+      for (var cycle = 0; cycle < 3; cycle++) {
+        for (var i = 0; i < 12; i++) {
+          neSkate.update(0.02, heldMask: WasdBits.w);
+        }
+        for (var i = 0; i < 10; i++) {
+          neSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
+        }
+        for (var i = 0; i < 12; i++) {
+          neSkate.update(0.02, heldMask: WasdBits.d);
+        }
+        for (var i = 0; i < 10; i++) {
+          neSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
         }
       }
+      expect(neSkate.currentSpeed, greaterThan(expectedBase + 180.0));
+      expect(neSkate.velocity.x, greaterThan(0.0));
+      expect(neSkate.velocity.y, lessThan(0.0));
+      // Overall heading stays close to North-East (-45°)!
+      final neHeadingDiffDeg =
+          normalizeAngleRadians(
+            neSkate.headingAngleRadians - Direction8.northEast.angleRadians,
+          ).abs() *
+          (180.0 / math.pi);
+      expect(neHeadingDiffDeg, lessThan(18.0));
 
-      final hoverSkate = QuakeSkateController(config: cfg)
-        ..seedFromVelocity(
-          Vector2(0.0, -1100.0),
-          fallbackHeading: Direction8.north.angleRadians,
-        );
-      // Enter left sweet spot first with A
-      for (var i = 0; i < 18; i++) {
-        hoverSkate.update(0.02, heldMask: WasdBits.a);
-      }
-      final hoverStartSpeed = hoverSkate.currentSpeed;
-      // Now feather sideways (90° left of current vel) and forward (0° along vel) for 2.0s!
-      var sweetTicks = 0;
-      for (var i = 0; i < 100; i++) {
-        final absOff = hoverSkate.cameraOffsetRadians.abs();
-        final midSweet =
-            (hoverSkate.currentMinAngleRadians +
-                hoverSkate.currentSweetSpotOuterRadians) *
-            0.5;
-        final desiredDir = absOff < midSweet
-            ? Direction8.fromAngle(hoverSkate.headingAngleRadians - math.pi * 0.5)
-            : Direction8.fromAngle(hoverSkate.headingAngleRadians);
-        hoverSkate.update(0.02, heldMask: dirToMask(desiredDir));
-        if (hoverSkate.currentZone == SkateZone.sweetSpot) {
-          sweetTicks += 1;
-        }
-      }
-      final hoverGain = hoverSkate.currentSpeed - hoverStartSpeed;
-      expect(sweetTicks, greaterThan(80));
-
-      // Compare against swinging left <-> right across the dead zone for 2.0s
-      final swingSkate = QuakeSkateController(config: cfg)
-        ..seedFromVelocity(
-          Vector2(0.0, -hoverStartSpeed),
-          fallbackHeading: Direction8.north.angleRadians,
-        );
-      for (var i = 0; i < 100; i++) {
-        final sideSign = ((i ~/ 25).isEven) ? -1.0 : 1.0;
-        final sideDir = Direction8.fromAngle(
-          swingSkate.headingAngleRadians + sideSign * math.pi * 0.5,
-        );
-        swingSkate.update(0.02, heldMask: dirToMask(sideDir));
-      }
-      final swingGain = swingSkate.currentSpeed - hoverStartSpeed;
-      expect(hoverGain, greaterThan(swingGain * 1.25));
-
-      // 5. Going South + pressing A turns screen-LEFT (West, vx < 0), pressing D turns screen-RIGHT (East, vx > 0), and W brakes!
+      // 6. Going South + pressing A turns screen-LEFT (West, vx < 0), pressing D turns screen-RIGHT (East, vx > 0), and W brakes!
       final southSkate = QuakeSkateController(config: cfg)
         ..seedFromVelocity(
           Vector2(0.0, 600.0), // Moving straight South (+Y)
@@ -3957,7 +3960,6 @@ void main() {
       expect(southSkate.currentZone, SkateZone.braking);
       expect(southSkate.currentSpeed, lessThan(650.0));
 
-      // Pressing S while going North brakes sharply
       skate.seedFromVelocity(
         Vector2(0.0, -900.0),
         fallbackHeading: Direction8.north.angleRadians,
@@ -3968,14 +3970,14 @@ void main() {
       expect(skate.currentZone, SkateZone.braking);
       expect(skate.currentSpeed, lessThan(650.0));
 
-      // 6. Going off-track on rough grass/gravel bleeds excess speed smoothly when enabled
+      // 7. Going off-track on rough grass/gravel bleeds excess speed smoothly when enabled
       skate.velocity.setValues(0.0, -1000.0);
       for (var i = 0; i < 30; i++) {
         skate.update(0.02, heldMask: WasdBits.w, isOffTrack: true);
       }
       expect(skate.currentSpeed, lessThan(500.0));
 
-      // 7. When offTrackFrictionEnabled is false, green grass causes NO slowdown
+      // 8. When offTrackFrictionEnabled is false, green grass causes NO slowdown
       final noGrassCfg = cfg.copyWith(
         quakeSkate: cfg.quakeSkate.copyWith(offTrackFrictionEnabled: false),
       );
@@ -4117,10 +4119,12 @@ void main() {
       // YAML round-trip preserves quakeSkate and raceTrack values
       final reparsed = GameConfig.fromYamlString(cfg.toYamlString());
       expect(reparsed.quakeSkate.baseSpeedRunMultiplier, 1.5);
-      expect(reparsed.quakeSkate.strafeAcceleration, closeTo(0.90, 1e-6));
-      expect(reparsed.quakeSkate.sweetSpotWidthFactor, closeTo(0.62, 1e-6));
-      expect(reparsed.quakeSkate.waCameraTurnRateDegreesPerSecond, 135.0);
-      expect(reparsed.quakeSkate.adCameraTurnRateDegreesPerSecond, 225.0);
+      expect(reparsed.quakeSkate.strafeAcceleration, closeTo(1.15, 1e-6));
+      expect(reparsed.quakeSkate.maxSweetSpotDegrees, closeTo(40.0, 1e-6));
+      expect(reparsed.quakeSkate.sweetSpotShrinkPower, closeTo(2.0, 1e-6));
+      expect(reparsed.quakeSkate.sweetSpotRampExponent, closeTo(2.0, 1e-6));
+      expect(reparsed.quakeSkate.waCameraTurnRateDegreesPerSecond, 115.0);
+      expect(reparsed.quakeSkate.adCameraTurnRateDegreesPerSecond, 195.0);
       expect(reparsed.quakeSkate.wCameraRecenterRateDegreesPerSecond, 95.0);
       expect(reparsed.quakeSkate.baseTurnRateDegreesPerSecond, 155.0);
       expect(reparsed.raceTrack.layout, RaceTrackLayout.vertical20k);

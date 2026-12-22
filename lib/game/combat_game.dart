@@ -718,8 +718,8 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       hero.setQuakeSkateMode(true, showPopup: false);
       _showBanner(
         isVertical
-            ? '20k Vertical Track — Hold W, then sweep needle into the GREEN sweet spot (W+A/D, A/D, or feather A+W)!'
-            : 'Technical Circuit — Keep the gold Virtual Camera needle inside the GREEN sweet-spot arc to accelerate!',
+            ? '20k Vertical Track — Hold W, then sweep W+A / W+D toward the bright outer edge of the shrinking green sweet spot!'
+            : 'Technical Circuit — Works in all 8 directions! Sweep the gold needle toward the bright outer edge of the green sweet spot!',
         4.2,
       );
     } else {

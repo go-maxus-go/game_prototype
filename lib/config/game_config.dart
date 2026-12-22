@@ -2002,14 +2002,14 @@ class QuakeSkateConfig {
   const QuakeSkateConfig({
     this.baseSpeedRunMultiplier = 1.5,
     this.baseAcceleration = 5.5,
-    this.strafeAcceleration = 0.90,
-    this.overturnAccelFactor = 0.25,
-    this.minDeadZoneDegrees = 18.0,
-    this.sweetSpotWidthFactor = 0.62,
-    this.waCameraTurnRateDegreesPerSecond = 135.0,
-    this.adCameraTurnRateDegreesPerSecond = 225.0,
+    this.strafeAcceleration = 1.15,
+    this.maxSweetSpotDegrees = 40.0,
+    this.sweetSpotShrinkPower = 2.0,
+    this.sweetSpotRampExponent = 2.0,
+    this.waCameraTurnRateDegreesPerSecond = 115.0,
+    this.adCameraTurnRateDegreesPerSecond = 195.0,
     this.wCameraRecenterRateDegreesPerSecond = 95.0,
-    this.maxCameraOffsetDegrees = 92.0,
+    this.maxCameraOffsetDegrees = 90.0,
     this.baseTurnRateDegreesPerSecond = 155.0,
     this.coastFrictionPerSecond = 0.45,
     this.brakeDeceleration = 950.0,
@@ -2021,9 +2021,9 @@ class QuakeSkateConfig {
   final double baseSpeedRunMultiplier;
   final double baseAcceleration;
   final double strafeAcceleration;
-  final double overturnAccelFactor;
-  final double minDeadZoneDegrees;
-  final double sweetSpotWidthFactor;
+  final double maxSweetSpotDegrees;
+  final double sweetSpotShrinkPower;
+  final double sweetSpotRampExponent;
   final double waCameraTurnRateDegreesPerSecond;
   final double adCameraTurnRateDegreesPerSecond;
   final double wCameraRecenterRateDegreesPerSecond;
@@ -2039,9 +2039,9 @@ class QuakeSkateConfig {
     double? baseSpeedRunMultiplier,
     double? baseAcceleration,
     double? strafeAcceleration,
-    double? overturnAccelFactor,
-    double? minDeadZoneDegrees,
-    double? sweetSpotWidthFactor,
+    double? maxSweetSpotDegrees,
+    double? sweetSpotShrinkPower,
+    double? sweetSpotRampExponent,
     double? waCameraTurnRateDegreesPerSecond,
     double? adCameraTurnRateDegreesPerSecond,
     double? wCameraRecenterRateDegreesPerSecond,
@@ -2061,12 +2061,12 @@ class QuakeSkateConfig {
           .clamp(1.0, 20.0),
       strafeAcceleration: (strafeAcceleration ?? this.strafeAcceleration)
           .clamp(0.1, 12.0),
-      overturnAccelFactor: (overturnAccelFactor ?? this.overturnAccelFactor)
-          .clamp(0.0, 1.0),
-      minDeadZoneDegrees: (minDeadZoneDegrees ?? this.minDeadZoneDegrees)
-          .clamp(5.0, 45.0),
-      sweetSpotWidthFactor: (sweetSpotWidthFactor ?? this.sweetSpotWidthFactor)
-          .clamp(0.15, 0.95),
+      maxSweetSpotDegrees: (maxSweetSpotDegrees ?? this.maxSweetSpotDegrees)
+          .clamp(10.0, 44.5),
+      sweetSpotShrinkPower: (sweetSpotShrinkPower ?? this.sweetSpotShrinkPower)
+          .clamp(0.5, 4.0),
+      sweetSpotRampExponent:
+          (sweetSpotRampExponent ?? this.sweetSpotRampExponent).clamp(0.5, 5.0),
       waCameraTurnRateDegreesPerSecond:
           (waCameraTurnRateDegreesPerSecond ??
                   this.waCameraTurnRateDegreesPerSecond)
@@ -2081,7 +2081,7 @@ class QuakeSkateConfig {
               .clamp(20.0, 360.0),
       maxCameraOffsetDegrees:
           (maxCameraOffsetDegrees ?? this.maxCameraOffsetDegrees)
-              .clamp(60.0, 120.0),
+              .clamp(45.0, 120.0),
       baseTurnRateDegreesPerSecond:
           (baseTurnRateDegreesPerSecond ?? this.baseTurnRateDegreesPerSecond)
               .clamp(40.0, 420.0),
@@ -2128,26 +2128,26 @@ class QuakeSkateConfig {
         min: 0.1,
         max: 12.0,
       ),
-      overturnAccelFactor: _readDouble(
+      maxSweetSpotDegrees: _readDouble(
         map,
-        'overturnAccelFactor',
-        fallback.overturnAccelFactor,
-        min: 0.0,
-        max: 1.0,
+        'maxSweetSpotDegrees',
+        fallback.maxSweetSpotDegrees,
+        min: 10.0,
+        max: 44.5,
       ),
-      minDeadZoneDegrees: _readDouble(
+      sweetSpotShrinkPower: _readDouble(
         map,
-        'minDeadZoneDegrees',
-        fallback.minDeadZoneDegrees,
-        min: 5.0,
-        max: 45.0,
+        'sweetSpotShrinkPower',
+        fallback.sweetSpotShrinkPower,
+        min: 0.5,
+        max: 4.0,
       ),
-      sweetSpotWidthFactor: _readDouble(
+      sweetSpotRampExponent: _readDouble(
         map,
-        'sweetSpotWidthFactor',
-        fallback.sweetSpotWidthFactor,
-        min: 0.15,
-        max: 0.95,
+        'sweetSpotRampExponent',
+        fallback.sweetSpotRampExponent,
+        min: 0.5,
+        max: 5.0,
       ),
       waCameraTurnRateDegreesPerSecond: _readDouble(
         map,
@@ -2174,7 +2174,7 @@ class QuakeSkateConfig {
         map,
         'maxCameraOffsetDegrees',
         fallback.maxCameraOffsetDegrees,
-        min: 60.0,
+        min: 45.0,
         max: 120.0,
       ),
       baseTurnRateDegreesPerSecond: _readDouble(
@@ -2727,9 +2727,9 @@ quakeSkate:
   baseSpeedRunMultiplier: ${_fmt(quakeSkate.baseSpeedRunMultiplier)}
   baseAcceleration: ${_fmt(quakeSkate.baseAcceleration)}
   strafeAcceleration: ${_fmt(quakeSkate.strafeAcceleration)}
-  overturnAccelFactor: ${_fmt(quakeSkate.overturnAccelFactor)}
-  minDeadZoneDegrees: ${_fmt(quakeSkate.minDeadZoneDegrees)}
-  sweetSpotWidthFactor: ${_fmt(quakeSkate.sweetSpotWidthFactor)}
+  maxSweetSpotDegrees: ${_fmt(quakeSkate.maxSweetSpotDegrees)}
+  sweetSpotShrinkPower: ${_fmt(quakeSkate.sweetSpotShrinkPower)}
+  sweetSpotRampExponent: ${_fmt(quakeSkate.sweetSpotRampExponent)}
   waCameraTurnRateDegreesPerSecond: ${_fmt(quakeSkate.waCameraTurnRateDegreesPerSecond)}
   adCameraTurnRateDegreesPerSecond: ${_fmt(quakeSkate.adCameraTurnRateDegreesPerSecond)}
   wCameraRecenterRateDegreesPerSecond: ${_fmt(quakeSkate.wCameraRecenterRateDegreesPerSecond)}

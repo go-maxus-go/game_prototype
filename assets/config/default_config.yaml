@@ -27,24 +27,26 @@ quakeSkate:
   # Toggle Roller-Blade / Quake 3 Virtual Camera movement live with Space key
   baseSpeedRunMultiplier: 1.5
   baseAcceleration: 5.5
-  # Peak uncapped Quake 3 acceleration inside the green Sweet Spot (scales by baseSpeed / speed)
-  strafeAcceleration: 0.90
-  # Residual acceleration in the outer Over-Turn zone past the Sweet Spot (never slows you down)
-  overturnAccelFactor: 0.25
-  # Minimum dead zone half-angle at base speed (grows automatically toward 90° as speed rises)
-  minDeadZoneDegrees: 18.0
-  # Fraction of (90° - minAngle) covered by the green Sweet Spot (shrinks naturally with speed)
-  sweetSpotWidthFactor: 0.62
+  # Peak uncapped acceleration right at the outer edge of the green Sweet Spot
+  strafeAcceleration: 1.15
+  # Sweet spot spans 0° -> maxSweetSpotDegrees at base speed (495 px/s) and shrinks toward 0° as speed grows
+  maxSweetSpotDegrees: 40.0
+  # Shrink exponent: outerEdge = maxSweetSpotDegrees * (baseSpeed / speed)^sweetSpotShrinkPower
+  # At 2.0: 40° at 495 px/s -> ~10° at 1000 px/s -> ~4.4° at 1500 px/s!
+  sweetSpotShrinkPower: 2.0
+  # Skill curve inside sweet spot: efficiency = (angle / outerEdge)^sweetSpotRampExponent
+  # Low near 0° (fast spamming), maximum right at the outer edge!
+  sweetSpotRampExponent: 2.0
   # Virtual Camera needle rotation speeds:
-  waCameraTurnRateDegreesPerSecond: 135.0
-  adCameraTurnRateDegreesPerSecond: 225.0
+  waCameraTurnRateDegreesPerSecond: 115.0
+  adCameraTurnRateDegreesPerSecond: 195.0
   wCameraRecenterRateDegreesPerSecond: 95.0
-  maxCameraOffsetDegrees: 92.0
+  maxCameraOffsetDegrees: 90.0
   # Actual velocity turn rate at base speed (scales down inversely with speed: harder to turn fast!)
   baseTurnRateDegreesPerSecond: 155.0
   # Gentle coasting friction when no WASD key is held (0 drag while skating -> uncapped speed!)
   coastFrictionPerSecond: 0.45
-  # Braking deceleration when pressing S
+  # Braking deceleration when pressing opposite direction (> 135°)
   brakeDeceleration: 950.0
   # Rough grass/gravel drag when off-track in Race Track room
   offTrackFrictionEnabled: true

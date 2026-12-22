@@ -360,7 +360,7 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
         ),
         const SizedBox(height: 10),
         _sectionCard(
-          title: 'Quake 3 Virtual Camera & Sweet Spot (Space)',
+          title: 'Roller-Blade Shrinking Sweet Spot (Space)',
           accent: const Color(0xFF34D399),
           children: [
             _sliderRow(
@@ -379,7 +379,7 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: 'Sweet-Spot Acceleration (Uncapped)',
+              label: 'Peak Edge Acceleration (Uncapped)',
               valueText: cfg.quakeSkate.strafeAcceleration.toStringAsFixed(2),
               value: cfg.quakeSkate.strafeAcceleration.clamp(0.15, 3.0),
               min: 0.15,
@@ -391,34 +391,45 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: 'Sweet-Spot Band Width (Green Arc)',
-              valueText:
-                  '${(cfg.quakeSkate.sweetSpotWidthFactor * 100).round()}%',
-              value: cfg.quakeSkate.sweetSpotWidthFactor.clamp(0.20, 0.90),
-              min: 0.20,
-              max: 0.90,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(sweetSpotWidthFactor: v),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Min Dead Zone Angle (at Base Speed)',
-              valueText: '${cfg.quakeSkate.minDeadZoneDegrees.round()}°',
-              value: cfg.quakeSkate.minDeadZoneDegrees.clamp(8.0, 40.0),
-              min: 8.0,
-              max: 40.0,
+              label: 'Max Sweet-Spot Angle (at Base Speed)',
+              valueText: '${cfg.quakeSkate.maxSweetSpotDegrees.round()}°',
+              value: cfg.quakeSkate.maxSweetSpotDegrees.clamp(15.0, 44.0),
+              min: 15.0,
+              max: 44.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   quakeSkate: cfg.quakeSkate.copyWith(
-                    minDeadZoneDegrees: v.roundToDouble(),
+                    maxSweetSpotDegrees: v.roundToDouble(),
                   ),
                 ),
               ),
             ),
             _sliderRow(
-              label: 'Diagonal Push Camera Speed (e.g. W+A/D)',
+              label: 'Sweet-Spot Shrink Rate (vs Speed)',
+              valueText: cfg.quakeSkate.sweetSpotShrinkPower.toStringAsFixed(2),
+              value: cfg.quakeSkate.sweetSpotShrinkPower.clamp(0.5, 3.5),
+              min: 0.5,
+              max: 3.5,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(sweetSpotShrinkPower: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Outer-Edge Skill Ramp (Low Spam -> High Edge)',
+              valueText: cfg.quakeSkate.sweetSpotRampExponent.toStringAsFixed(2),
+              value: cfg.quakeSkate.sweetSpotRampExponent.clamp(0.5, 4.0),
+              min: 0.5,
+              max: 4.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  quakeSkate: cfg.quakeSkate.copyWith(sweetSpotRampExponent: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Adjacent Key Camera Speed (±45°, e.g. W+D)',
               valueText:
                   '${cfg.quakeSkate.waCameraTurnRateDegreesPerSecond.round()}°/s',
               value: cfg.quakeSkate.waCameraTurnRateDegreesPerSecond.clamp(
@@ -436,7 +447,7 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: 'Sideways Push Camera Speed (e.g. A/D)',
+              label: 'Wide Turn Camera Speed (90° Cornering)',
               valueText:
                   '${cfg.quakeSkate.adCameraTurnRateDegreesPerSecond.round()}°/s',
               value: cfg.quakeSkate.adCameraTurnRateDegreesPerSecond.clamp(
@@ -454,7 +465,7 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: 'Forward Key Recenter Speed (e.g. A+W)',
+              label: 'Forward Key Recenter Speed (e.g. D / W+D)',
               valueText:
                   '${cfg.quakeSkate.wCameraRecenterRateDegreesPerSecond.round()}°/s',
               value: cfg.quakeSkate.wCameraRecenterRateDegreesPerSecond.clamp(
@@ -486,19 +497,6 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                   quakeSkate: cfg.quakeSkate.copyWith(
                     baseTurnRateDegreesPerSecond: v.roundToDouble(),
                   ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Over-Turn Residual Accel (Orange Zone)',
-              valueText:
-                  '${(cfg.quakeSkate.overturnAccelFactor * 100).round()}%',
-              value: cfg.quakeSkate.overturnAccelFactor.clamp(0.0, 0.80),
-              min: 0.0,
-              max: 0.80,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(overturnAccelFactor: v),
                 ),
               ),
             ),
