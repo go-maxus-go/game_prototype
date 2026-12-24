@@ -185,45 +185,6 @@ enum RoomType {
   final String label;
 }
 
-enum HeroMovementMode {
-  instant8Way(
-    'instant8Way',
-    'Instant 8-Way',
-    'WASD snaps immediately to 8 directions (classic arcade control).',
-  ),
-  smoothTurn(
-    'smoothTurn',
-    'Smooth Turn Arrow',
-    'Moves along a 360° directional arrow that smoothly rotates toward WASD (e.g. N → NE over 0.2s).',
-  ),
-  tankSteer(
-    'tankSteer',
-    'Tank (W/S + A/D)',
-    'W moves forward, S backpedals while facing forward, A/D rotates your 360° arrow.',
-  ),
-  momentumDrift(
-    'momentumDrift',
-    'Momentum Drift',
-    'Physics acceleration & traction: WASD applies thrust so turns carve smooth drift arcs.',
-  );
-
-  const HeroMovementMode(this.yamlKey, this.label, this.description);
-  final String yamlKey;
-  final String label;
-  final String description;
-
-  static HeroMovementMode fromString(String? raw, HeroMovementMode fallback) {
-    if (raw == null) return fallback;
-    final clean = raw.trim().toLowerCase();
-    for (final m in HeroMovementMode.values) {
-      if (m.yamlKey.toLowerCase() == clean || m.name.toLowerCase() == clean) {
-        return m;
-      }
-    }
-    return fallback;
-  }
-}
-
 class AttackPhaseConfig {
   const AttackPhaseConfig({
     required this.backSwing,
@@ -515,78 +476,46 @@ class WeaponConfig {
 class HeroConfig {
   const HeroConfig({
     required this.maxHp,
-    required this.walkSpeed,
     required this.runSpeed,
-    required this.dashDistance,
+    this.dashDistance = 165.0,
     this.dashDuration = 0.20,
-    this.doubleTapWindowSeconds = 0.30,
-    this.chordGraceSeconds = 0.11,
-    this.movementMode = HeroMovementMode.instant8Way,
-    this.alwaysRun = false,
     this.walkDuringAttacks = false,
-    this.allowDashAttacks = true,
-    this.turnTimePer45Seconds = 0.20,
-    this.driftResponsiveness = 6.5,
+    this.keepMomentumDuringAttacks = true,
+    this.allowDashAttacks = false,
     required this.hitboxRadius,
     required this.invulnerabilitySeconds,
   });
 
   final double maxHp;
-  final double walkSpeed;
   final double runSpeed;
   final double dashDistance;
   final double dashDuration;
-  final double doubleTapWindowSeconds;
-  final double chordGraceSeconds;
-  final HeroMovementMode movementMode;
-  final bool alwaysRun;
   final bool walkDuringAttacks;
+  final bool keepMomentumDuringAttacks;
   final bool allowDashAttacks;
-  final double turnTimePer45Seconds;
-  final double driftResponsiveness;
   final double hitboxRadius;
   final double invulnerabilitySeconds;
 
   HeroConfig copyWith({
     double? maxHp,
-    double? walkSpeed,
     double? runSpeed,
     double? dashDistance,
     double? dashDuration,
-    double? doubleTapWindowSeconds,
-    double? chordGraceSeconds,
-    HeroMovementMode? movementMode,
-    bool? alwaysRun,
     bool? walkDuringAttacks,
+    bool? keepMomentumDuringAttacks,
     bool? allowDashAttacks,
-    double? turnTimePer45Seconds,
-    double? driftResponsiveness,
     double? hitboxRadius,
     double? invulnerabilitySeconds,
   }) {
     return HeroConfig(
       maxHp: _clampMin(maxHp ?? this.maxHp, 1.0),
-      walkSpeed: _clampMin(walkSpeed ?? this.walkSpeed, 20.0),
-      runSpeed: _clampMin(runSpeed ?? this.runSpeed, 20.0),
+      runSpeed: (runSpeed ?? this.runSpeed).clamp(20.0, 2000.0),
       dashDistance: _clampMin(dashDistance ?? this.dashDistance, 0.0),
       dashDuration: (dashDuration ?? this.dashDuration).clamp(0.05, 1.0),
-      doubleTapWindowSeconds:
-          (doubleTapWindowSeconds ?? this.doubleTapWindowSeconds).clamp(
-            0.08,
-            0.80,
-          ),
-      chordGraceSeconds: (chordGraceSeconds ?? this.chordGraceSeconds).clamp(
-        0.02,
-        0.30,
-      ),
-      movementMode: movementMode ?? this.movementMode,
-      alwaysRun: alwaysRun ?? this.alwaysRun,
       walkDuringAttacks: walkDuringAttacks ?? this.walkDuringAttacks,
+      keepMomentumDuringAttacks:
+          keepMomentumDuringAttacks ?? this.keepMomentumDuringAttacks,
       allowDashAttacks: allowDashAttacks ?? this.allowDashAttacks,
-      turnTimePer45Seconds: (turnTimePer45Seconds ?? this.turnTimePer45Seconds)
-          .clamp(0.05, 0.60),
-      driftResponsiveness: (driftResponsiveness ?? this.driftResponsiveness)
-          .clamp(2.0, 18.0),
       hitboxRadius: _clampMin(hitboxRadius ?? this.hitboxRadius, 6.0),
       invulnerabilitySeconds: _clampMin(
         invulnerabilitySeconds ?? this.invulnerabilitySeconds,
@@ -597,13 +526,15 @@ class HeroConfig {
 
   factory HeroConfig.fromMap(Map<dynamic, dynamic>? map, HeroConfig fallback) {
     if (map == null) return fallback;
-    final legacyMoveFallback = map.containsKey('moveSpeed')
-        ? _readDouble(map, 'moveSpeed', fallback.walkSpeed, min: 20.0)
-        : fallback.walkSpeed;
     return HeroConfig(
       maxHp: _readDouble(map, 'maxHp', fallback.maxHp, min: 1.0),
-      walkSpeed: _readDouble(map, 'walkSpeed', legacyMoveFallback, min: 20.0),
-      runSpeed: _readDouble(map, 'runSpeed', fallback.runSpeed, min: 20.0),
+      runSpeed: _readDouble(
+        map,
+        'runSpeed',
+        fallback.runSpeed,
+        min: 20.0,
+        max: 2000.0,
+      ),
       dashDistance: _readDouble(
         map,
         'dashDistance',
@@ -617,48 +548,20 @@ class HeroConfig {
         min: 0.05,
         max: 1.0,
       ),
-      doubleTapWindowSeconds: _readDouble(
-        map,
-        'doubleTapWindowSeconds',
-        fallback.doubleTapWindowSeconds,
-        min: 0.08,
-        max: 0.80,
-      ),
-      chordGraceSeconds: _readDouble(
-        map,
-        'chordGraceSeconds',
-        fallback.chordGraceSeconds,
-        min: 0.02,
-        max: 0.30,
-      ),
-      movementMode: HeroMovementMode.fromString(
-        map['movementMode']?.toString(),
-        fallback.movementMode,
-      ),
-      alwaysRun: _readBool(map, 'alwaysRun', fallback.alwaysRun),
       walkDuringAttacks: _readBool(
         map,
         'walkDuringAttacks',
         fallback.walkDuringAttacks,
       ),
+      keepMomentumDuringAttacks: _readBool(
+        map,
+        'keepMomentumDuringAttacks',
+        fallback.keepMomentumDuringAttacks,
+      ),
       allowDashAttacks: _readBool(
         map,
         'allowDashAttacks',
         fallback.allowDashAttacks,
-      ),
-      turnTimePer45Seconds: _readDouble(
-        map,
-        'turnTimePer45Seconds',
-        fallback.turnTimePer45Seconds,
-        min: 0.05,
-        max: 0.60,
-      ),
-      driftResponsiveness: _readDouble(
-        map,
-        'driftResponsiveness',
-        fallback.driftResponsiveness,
-        min: 2.0,
-        max: 18.0,
       ),
       hitboxRadius: _readDouble(
         map,
@@ -681,8 +584,8 @@ class ComboConfig {
     required this.speedIncreasePercent,
     required this.specialEveryNthHit,
     this.allowEarlyComboBuffer = true,
-    this.skipReturnOnCombo = false,
-    this.cancelHitOnEarlyPress = true,
+    this.skipReturnOnCombo = true,
+    this.cancelHitOnEarlyPress = false,
   });
 
   final double speedIncreasePercent;
@@ -1912,7 +1815,7 @@ class SonicAbilitiesConfig {
 class AbilitiesConfig {
   const AbilitiesConfig({
     this.maxEnergy = 100.0,
-    this.energyRegenPerSecond = 1.0,
+    this.energyRegenPerSecond = 1.5,
     this.energyOnKill = 5.0,
     this.fireShield = const FireShieldConfig(),
     this.fireChakram = const FireChakramConfig(),
@@ -1998,205 +1901,238 @@ class AbilitiesConfig {
   }
 }
 
-class QuakeSkateConfig {
-  const QuakeSkateConfig({
-    this.baseSpeedRunMultiplier = 1.5,
-    this.baseAcceleration = 5.5,
-    this.strafeAcceleration = 1.15,
-    this.maxSweetSpotDegrees = 40.0,
-    this.sweetSpotShrinkPower = 2.0,
-    this.sweetSpotRampExponent = 2.0,
-    this.waCameraTurnRateDegreesPerSecond = 115.0,
-    this.adCameraTurnRateDegreesPerSecond = 195.0,
-    this.wCameraRecenterRateDegreesPerSecond = 95.0,
-    this.maxCameraOffsetDegrees = 90.0,
-    this.baseTurnRateDegreesPerSecond = 155.0,
-    this.coastFrictionPerSecond = 0.45,
-    this.brakeDeceleration = 950.0,
-    this.offTrackFrictionEnabled = true,
+class MovementConfig {
+  const MovementConfig({
+    this.baseAcceleration = 10000.0,
+    this.turnBoostPercentPer45Deg = 9.97,
+    this.boostFromBaseSpeed = true,
+    this.turnBoostDiminishPower = 1.002,
+    this.turnCommitFullDegrees = 35.0,
+    this.turnCommitRampExponent = 1.8,
+    this.maxSpeedRunMultiplier = 20.0,
+    this.straightExcessDecayPerSecond = 22.0,
+    this.baseTurnRateDegreesPerSecond = 540.0,
+    this.highSpeedTurnPenaltyScale = 1.497,
+    this.highSpeedTurnPenaltyPower = 1.498,
+    this.minTurnRateDegreesPerSecond = 0.0,
+    this.oppositeBrakeDeceleration = 2600.0,
+    this.noInputStopDeceleration = 2200.0,
+    this.offTrackFrictionEnabled = false,
     this.offTrackDragPerSecond = 2.8,
     this.offTrackMaxSpeedRunMultiplier = 0.65,
   });
 
-  final double baseSpeedRunMultiplier;
   final double baseAcceleration;
-  final double strafeAcceleration;
-  final double maxSweetSpotDegrees;
-  final double sweetSpotShrinkPower;
-  final double sweetSpotRampExponent;
-  final double waCameraTurnRateDegreesPerSecond;
-  final double adCameraTurnRateDegreesPerSecond;
-  final double wCameraRecenterRateDegreesPerSecond;
-  final double maxCameraOffsetDegrees;
+  final double turnBoostPercentPer45Deg;
+  final bool boostFromBaseSpeed;
+  final double turnBoostDiminishPower;
+  final double turnCommitFullDegrees;
+  final double turnCommitRampExponent;
+  final double maxSpeedRunMultiplier;
+  final double straightExcessDecayPerSecond;
   final double baseTurnRateDegreesPerSecond;
-  final double coastFrictionPerSecond;
-  final double brakeDeceleration;
+  final double highSpeedTurnPenaltyScale;
+  final double highSpeedTurnPenaltyPower;
+  final double minTurnRateDegreesPerSecond;
+  final double oppositeBrakeDeceleration;
+  final double noInputStopDeceleration;
   final bool offTrackFrictionEnabled;
   final double offTrackDragPerSecond;
   final double offTrackMaxSpeedRunMultiplier;
 
-  QuakeSkateConfig copyWith({
-    double? baseSpeedRunMultiplier,
+  MovementConfig copyWith({
     double? baseAcceleration,
-    double? strafeAcceleration,
-    double? maxSweetSpotDegrees,
-    double? sweetSpotShrinkPower,
-    double? sweetSpotRampExponent,
-    double? waCameraTurnRateDegreesPerSecond,
-    double? adCameraTurnRateDegreesPerSecond,
-    double? wCameraRecenterRateDegreesPerSecond,
-    double? maxCameraOffsetDegrees,
+    double? turnBoostPercentPer45Deg,
+    bool? boostFromBaseSpeed,
+    double? turnBoostDiminishPower,
+    double? turnCommitFullDegrees,
+    double? turnCommitRampExponent,
+    double? maxSpeedRunMultiplier,
+    double? straightExcessDecayPerSecond,
     double? baseTurnRateDegreesPerSecond,
-    double? coastFrictionPerSecond,
-    double? brakeDeceleration,
+    double? highSpeedTurnPenaltyScale,
+    double? highSpeedTurnPenaltyPower,
+    double? minTurnRateDegreesPerSecond,
+    double? oppositeBrakeDeceleration,
+    double? noInputStopDeceleration,
     bool? offTrackFrictionEnabled,
     double? offTrackDragPerSecond,
     double? offTrackMaxSpeedRunMultiplier,
   }) {
-    return QuakeSkateConfig(
-      baseSpeedRunMultiplier:
-          (baseSpeedRunMultiplier ?? this.baseSpeedRunMultiplier)
-              .clamp(0.5, 4.0),
-      baseAcceleration: (baseAcceleration ?? this.baseAcceleration)
-          .clamp(1.0, 20.0),
-      strafeAcceleration: (strafeAcceleration ?? this.strafeAcceleration)
-          .clamp(0.1, 12.0),
-      maxSweetSpotDegrees: (maxSweetSpotDegrees ?? this.maxSweetSpotDegrees)
-          .clamp(10.0, 44.5),
-      sweetSpotShrinkPower: (sweetSpotShrinkPower ?? this.sweetSpotShrinkPower)
-          .clamp(0.5, 4.0),
-      sweetSpotRampExponent:
-          (sweetSpotRampExponent ?? this.sweetSpotRampExponent).clamp(0.5, 5.0),
-      waCameraTurnRateDegreesPerSecond:
-          (waCameraTurnRateDegreesPerSecond ??
-                  this.waCameraTurnRateDegreesPerSecond)
-              .clamp(30.0, 360.0),
-      adCameraTurnRateDegreesPerSecond:
-          (adCameraTurnRateDegreesPerSecond ??
-                  this.adCameraTurnRateDegreesPerSecond)
-              .clamp(45.0, 480.0),
-      wCameraRecenterRateDegreesPerSecond:
-          (wCameraRecenterRateDegreesPerSecond ??
-                  this.wCameraRecenterRateDegreesPerSecond)
-              .clamp(20.0, 360.0),
-      maxCameraOffsetDegrees:
-          (maxCameraOffsetDegrees ?? this.maxCameraOffsetDegrees)
-              .clamp(45.0, 120.0),
+    return MovementConfig(
+      baseAcceleration: (baseAcceleration ?? this.baseAcceleration).clamp(
+        0.0,
+        20000.0,
+      ),
+      turnBoostPercentPer45Deg:
+          (turnBoostPercentPer45Deg ?? this.turnBoostPercentPer45Deg).clamp(
+            0.0,
+            500.0,
+          ),
+      boostFromBaseSpeed: boostFromBaseSpeed ?? this.boostFromBaseSpeed,
+      turnBoostDiminishPower:
+          (turnBoostDiminishPower ?? this.turnBoostDiminishPower).clamp(
+            0.0,
+            8.0,
+          ),
+      turnCommitFullDegrees:
+          (turnCommitFullDegrees ?? this.turnCommitFullDegrees).clamp(
+            0.0,
+            180.0,
+          ),
+      turnCommitRampExponent:
+          (turnCommitRampExponent ?? this.turnCommitRampExponent).clamp(
+            0.0,
+            5.0,
+          ),
+      maxSpeedRunMultiplier:
+          (maxSpeedRunMultiplier ?? this.maxSpeedRunMultiplier).clamp(
+            1.0,
+            25.0,
+          ),
+      straightExcessDecayPerSecond:
+          (straightExcessDecayPerSecond ?? this.straightExcessDecayPerSecond)
+              .clamp(0.0, 10000.0),
       baseTurnRateDegreesPerSecond:
           (baseTurnRateDegreesPerSecond ?? this.baseTurnRateDegreesPerSecond)
-              .clamp(40.0, 420.0),
-      coastFrictionPerSecond:
-          (coastFrictionPerSecond ?? this.coastFrictionPerSecond)
-              .clamp(0.0, 5.0),
-      brakeDeceleration: (brakeDeceleration ?? this.brakeDeceleration)
-          .clamp(100.0, 3000.0),
+              .clamp(0.0, 720.0),
+      highSpeedTurnPenaltyScale:
+          (highSpeedTurnPenaltyScale ?? this.highSpeedTurnPenaltyScale).clamp(
+            0.0,
+            10.0,
+          ),
+      highSpeedTurnPenaltyPower:
+          (highSpeedTurnPenaltyPower ?? this.highSpeedTurnPenaltyPower).clamp(
+            0.0,
+            8.0,
+          ),
+      minTurnRateDegreesPerSecond:
+          (minTurnRateDegreesPerSecond ?? this.minTurnRateDegreesPerSecond)
+              .clamp(0.0, 720.0),
+      oppositeBrakeDeceleration:
+          (oppositeBrakeDeceleration ?? this.oppositeBrakeDeceleration).clamp(
+            0.0,
+            25000.0,
+          ),
+      noInputStopDeceleration:
+          (noInputStopDeceleration ?? this.noInputStopDeceleration).clamp(
+            0.0,
+            25000.0,
+          ),
       offTrackFrictionEnabled:
           offTrackFrictionEnabled ?? this.offTrackFrictionEnabled,
       offTrackDragPerSecond:
-          (offTrackDragPerSecond ?? this.offTrackDragPerSecond)
-              .clamp(0.0, 10.0),
+          (offTrackDragPerSecond ?? this.offTrackDragPerSecond).clamp(
+            0.0,
+            20.0,
+          ),
       offTrackMaxSpeedRunMultiplier:
           (offTrackMaxSpeedRunMultiplier ?? this.offTrackMaxSpeedRunMultiplier)
-              .clamp(0.2, 1.5),
+              .clamp(0.1, 2.0),
     );
   }
 
-  factory QuakeSkateConfig.fromMap(
+  factory MovementConfig.fromMap(
     Map<dynamic, dynamic>? map,
-    QuakeSkateConfig fallback,
+    MovementConfig fallback,
   ) {
     if (map == null) return fallback;
-    return QuakeSkateConfig(
-      baseSpeedRunMultiplier: _readDouble(
-        map,
-        'baseSpeedRunMultiplier',
-        fallback.baseSpeedRunMultiplier,
-        min: 0.5,
-        max: 4.0,
-      ),
+    return MovementConfig(
       baseAcceleration: _readDouble(
         map,
         'baseAcceleration',
         fallback.baseAcceleration,
-        min: 1.0,
-        max: 20.0,
+        min: 0.0,
+        max: 20000.0,
       ),
-      strafeAcceleration: _readDouble(
+      turnBoostPercentPer45Deg: _readDouble(
         map,
-        'strafeAcceleration',
-        fallback.strafeAcceleration,
-        min: 0.1,
-        max: 12.0,
+        'turnBoostPercentPer45Deg',
+        fallback.turnBoostPercentPer45Deg,
+        min: 0.0,
+        max: 500.0,
       ),
-      maxSweetSpotDegrees: _readDouble(
+      boostFromBaseSpeed: _readBool(
         map,
-        'maxSweetSpotDegrees',
-        fallback.maxSweetSpotDegrees,
-        min: 10.0,
-        max: 44.5,
+        'boostFromBaseSpeed',
+        fallback.boostFromBaseSpeed,
       ),
-      sweetSpotShrinkPower: _readDouble(
+      turnBoostDiminishPower: _readDouble(
         map,
-        'sweetSpotShrinkPower',
-        fallback.sweetSpotShrinkPower,
-        min: 0.5,
-        max: 4.0,
+        'turnBoostDiminishPower',
+        fallback.turnBoostDiminishPower,
+        min: 0.0,
+        max: 8.0,
       ),
-      sweetSpotRampExponent: _readDouble(
+      turnCommitFullDegrees: _readDouble(
         map,
-        'sweetSpotRampExponent',
-        fallback.sweetSpotRampExponent,
-        min: 0.5,
+        'turnCommitFullDegrees',
+        fallback.turnCommitFullDegrees,
+        min: 0.0,
+        max: 180.0,
+      ),
+      turnCommitRampExponent: _readDouble(
+        map,
+        'turnCommitRampExponent',
+        fallback.turnCommitRampExponent,
+        min: 0.0,
         max: 5.0,
       ),
-      waCameraTurnRateDegreesPerSecond: _readDouble(
+      maxSpeedRunMultiplier: _readDouble(
         map,
-        'waCameraTurnRateDegreesPerSecond',
-        fallback.waCameraTurnRateDegreesPerSecond,
-        min: 30.0,
-        max: 360.0,
+        'maxSpeedRunMultiplier',
+        fallback.maxSpeedRunMultiplier,
+        min: 1.0,
+        max: 25.0,
       ),
-      adCameraTurnRateDegreesPerSecond: _readDouble(
+      straightExcessDecayPerSecond: _readDouble(
         map,
-        'adCameraTurnRateDegreesPerSecond',
-        fallback.adCameraTurnRateDegreesPerSecond,
-        min: 45.0,
-        max: 480.0,
-      ),
-      wCameraRecenterRateDegreesPerSecond: _readDouble(
-        map,
-        'wCameraRecenterRateDegreesPerSecond',
-        fallback.wCameraRecenterRateDegreesPerSecond,
-        min: 20.0,
-        max: 360.0,
-      ),
-      maxCameraOffsetDegrees: _readDouble(
-        map,
-        'maxCameraOffsetDegrees',
-        fallback.maxCameraOffsetDegrees,
-        min: 45.0,
-        max: 120.0,
+        'straightExcessDecayPerSecond',
+        fallback.straightExcessDecayPerSecond,
+        min: 0.0,
+        max: 10000.0,
       ),
       baseTurnRateDegreesPerSecond: _readDouble(
         map,
         'baseTurnRateDegreesPerSecond',
         fallback.baseTurnRateDegreesPerSecond,
-        min: 40.0,
-        max: 420.0,
-      ),
-      coastFrictionPerSecond: _readDouble(
-        map,
-        'coastFrictionPerSecond',
-        fallback.coastFrictionPerSecond,
         min: 0.0,
-        max: 5.0,
+        max: 720.0,
       ),
-      brakeDeceleration: _readDouble(
+      highSpeedTurnPenaltyScale: _readDouble(
         map,
-        'brakeDeceleration',
-        fallback.brakeDeceleration,
-        min: 100.0,
-        max: 3000.0,
+        'highSpeedTurnPenaltyScale',
+        fallback.highSpeedTurnPenaltyScale,
+        min: 0.0,
+        max: 10.0,
+      ),
+      highSpeedTurnPenaltyPower: _readDouble(
+        map,
+        'highSpeedTurnPenaltyPower',
+        fallback.highSpeedTurnPenaltyPower,
+        min: 0.0,
+        max: 8.0,
+      ),
+      minTurnRateDegreesPerSecond: _readDouble(
+        map,
+        'minTurnRateDegreesPerSecond',
+        fallback.minTurnRateDegreesPerSecond,
+        min: 0.0,
+        max: 720.0,
+      ),
+      oppositeBrakeDeceleration: _readDouble(
+        map,
+        'oppositeBrakeDeceleration',
+        fallback.oppositeBrakeDeceleration,
+        min: 0.0,
+        max: 25000.0,
+      ),
+      noInputStopDeceleration: _readDouble(
+        map,
+        'noInputStopDeceleration',
+        fallback.noInputStopDeceleration,
+        min: 0.0,
+        max: 25000.0,
       ),
       offTrackFrictionEnabled: _readBool(
         map,
@@ -2208,14 +2144,14 @@ class QuakeSkateConfig {
         'offTrackDragPerSecond',
         fallback.offTrackDragPerSecond,
         min: 0.0,
-        max: 10.0,
+        max: 20.0,
       ),
       offTrackMaxSpeedRunMultiplier: _readDouble(
         map,
         'offTrackMaxSpeedRunMultiplier',
         fallback.offTrackMaxSpeedRunMultiplier,
-        min: 0.2,
-        max: 1.5,
+        min: 0.1,
+        max: 2.0,
       ),
     );
   }
@@ -2252,11 +2188,11 @@ enum RaceTrackLayout {
 
 class RaceTrackConfig {
   const RaceTrackConfig({
-    this.layout = RaceTrackLayout.vertical20k,
+    this.layout = RaceTrackLayout.circuit,
     this.width = 4200.0,
     this.height = 2800.0,
     this.verticalTrackLength = 20000.0,
-    this.trackHalfWidth = 135.0,
+    this.trackHalfWidth = 140.0,
   });
 
   final RaceTrackLayout layout;
@@ -2322,7 +2258,7 @@ class GameConfig {
     required this.trainingRoom,
     required this.battleRoom,
     this.abilities = const AbilitiesConfig(),
-    this.quakeSkate = const QuakeSkateConfig(),
+    this.movement = const MovementConfig(),
     this.raceTrack = const RaceTrackConfig(),
   });
 
@@ -2334,7 +2270,7 @@ class GameConfig {
   final TrainingRoomConfig trainingRoom;
   final BattleRoomConfig battleRoom;
   final AbilitiesConfig abilities;
-  final QuakeSkateConfig quakeSkate;
+  final MovementConfig movement;
   final RaceTrackConfig raceTrack;
 
   WeaponConfig weaponFor(WeaponType type) {
@@ -2368,7 +2304,7 @@ class GameConfig {
     TrainingRoomConfig? trainingRoom,
     BattleRoomConfig? battleRoom,
     AbilitiesConfig? abilities,
-    QuakeSkateConfig? quakeSkate,
+    MovementConfig? movement,
     RaceTrackConfig? raceTrack,
   }) {
     return GameConfig(
@@ -2380,7 +2316,7 @@ class GameConfig {
       trainingRoom: trainingRoom ?? this.trainingRoom,
       battleRoom: battleRoom ?? this.battleRoom,
       abilities: abilities ?? this.abilities,
-      quakeSkate: quakeSkate ?? this.quakeSkate,
+      movement: movement ?? this.movement,
       raceTrack: raceTrack ?? this.raceTrack,
     );
   }
@@ -2389,16 +2325,19 @@ class GameConfig {
     return const GameConfig(
       hero: HeroConfig(
         maxHp: 250.0,
-        walkSpeed: 190.0,
         runSpeed: 330.0,
         dashDistance: 165.0,
         dashDuration: 0.20,
-        doubleTapWindowSeconds: 0.30,
-        chordGraceSeconds: 0.11,
         hitboxRadius: 20.0,
         invulnerabilitySeconds: 0.35,
       ),
-      combo: ComboConfig(speedIncreasePercent: 12.0, specialEveryNthHit: 3, cancelHitOnEarlyPress: true),
+      combo: ComboConfig(
+        speedIncreasePercent: 12.0,
+        specialEveryNthHit: 3,
+        allowEarlyComboBuffer: true,
+        skipReturnOnCombo: true,
+        cancelHitOnEarlyPress: false,
+      ),
       sword: WeaponConfig(
         type: WeaponType.sword,
         range: 105.0,
@@ -2691,9 +2630,9 @@ class GameConfig {
         _asMap(parsed['abilities']),
         base.abilities,
       ),
-      quakeSkate: QuakeSkateConfig.fromMap(
-        _asMap(parsed['quakeSkate']),
-        base.quakeSkate,
+      movement: MovementConfig.fromMap(
+        _asMap(parsed['movement']),
+        base.movement,
       ),
       raceTrack: RaceTrackConfig.fromMap(
         _asMap(parsed['raceTrack']),
@@ -2708,38 +2647,33 @@ class GameConfig {
 
 hero:
   maxHp: ${_fmt(hero.maxHp)}
-  walkSpeed: ${_fmt(hero.walkSpeed)}
   runSpeed: ${_fmt(hero.runSpeed)}
   dashDistance: ${_fmt(hero.dashDistance)}
   dashDuration: ${_fmt(hero.dashDuration)}
-  doubleTapWindowSeconds: ${_fmt(hero.doubleTapWindowSeconds)}
-  chordGraceSeconds: ${_fmt(hero.chordGraceSeconds)}
-  movementMode: ${hero.movementMode.yamlKey}
-  alwaysRun: ${hero.alwaysRun}
   walkDuringAttacks: ${hero.walkDuringAttacks}
+  keepMomentumDuringAttacks: ${hero.keepMomentumDuringAttacks}
   allowDashAttacks: ${hero.allowDashAttacks}
-  turnTimePer45Seconds: ${_fmt(hero.turnTimePer45Seconds)}
-  driftResponsiveness: ${_fmt(hero.driftResponsiveness)}
   hitboxRadius: ${_fmt(hero.hitboxRadius)}
   invulnerabilitySeconds: ${_fmt(hero.invulnerabilitySeconds)}
 
-quakeSkate:
-  baseSpeedRunMultiplier: ${_fmt(quakeSkate.baseSpeedRunMultiplier)}
-  baseAcceleration: ${_fmt(quakeSkate.baseAcceleration)}
-  strafeAcceleration: ${_fmt(quakeSkate.strafeAcceleration)}
-  maxSweetSpotDegrees: ${_fmt(quakeSkate.maxSweetSpotDegrees)}
-  sweetSpotShrinkPower: ${_fmt(quakeSkate.sweetSpotShrinkPower)}
-  sweetSpotRampExponent: ${_fmt(quakeSkate.sweetSpotRampExponent)}
-  waCameraTurnRateDegreesPerSecond: ${_fmt(quakeSkate.waCameraTurnRateDegreesPerSecond)}
-  adCameraTurnRateDegreesPerSecond: ${_fmt(quakeSkate.adCameraTurnRateDegreesPerSecond)}
-  wCameraRecenterRateDegreesPerSecond: ${_fmt(quakeSkate.wCameraRecenterRateDegreesPerSecond)}
-  maxCameraOffsetDegrees: ${_fmt(quakeSkate.maxCameraOffsetDegrees)}
-  baseTurnRateDegreesPerSecond: ${_fmt(quakeSkate.baseTurnRateDegreesPerSecond)}
-  coastFrictionPerSecond: ${_fmt(quakeSkate.coastFrictionPerSecond)}
-  brakeDeceleration: ${_fmt(quakeSkate.brakeDeceleration)}
-  offTrackFrictionEnabled: ${quakeSkate.offTrackFrictionEnabled}
-  offTrackDragPerSecond: ${_fmt(quakeSkate.offTrackDragPerSecond)}
-  offTrackMaxSpeedRunMultiplier: ${_fmt(quakeSkate.offTrackMaxSpeedRunMultiplier)}
+movement:
+  baseAcceleration: ${_fmt(movement.baseAcceleration)}
+  turnBoostPercentPer45Deg: ${_fmt(movement.turnBoostPercentPer45Deg)}
+  boostFromBaseSpeed: ${movement.boostFromBaseSpeed}
+  turnBoostDiminishPower: ${_fmt(movement.turnBoostDiminishPower)}
+  turnCommitFullDegrees: ${_fmt(movement.turnCommitFullDegrees)}
+  turnCommitRampExponent: ${_fmt(movement.turnCommitRampExponent)}
+  maxSpeedRunMultiplier: ${_fmt(movement.maxSpeedRunMultiplier)}
+  straightExcessDecayPerSecond: ${_fmt(movement.straightExcessDecayPerSecond)}
+  baseTurnRateDegreesPerSecond: ${_fmt(movement.baseTurnRateDegreesPerSecond)}
+  highSpeedTurnPenaltyScale: ${_fmt(movement.highSpeedTurnPenaltyScale)}
+  highSpeedTurnPenaltyPower: ${_fmt(movement.highSpeedTurnPenaltyPower)}
+  minTurnRateDegreesPerSecond: ${_fmt(movement.minTurnRateDegreesPerSecond)}
+  oppositeBrakeDeceleration: ${_fmt(movement.oppositeBrakeDeceleration)}
+  noInputStopDeceleration: ${_fmt(movement.noInputStopDeceleration)}
+  offTrackFrictionEnabled: ${movement.offTrackFrictionEnabled}
+  offTrackDragPerSecond: ${_fmt(movement.offTrackDragPerSecond)}
+  offTrackMaxSpeedRunMultiplier: ${_fmt(movement.offTrackMaxSpeedRunMultiplier)}
 
 raceTrack:
   layout: ${raceTrack.layout.yamlKey}

@@ -209,106 +209,245 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
       padding: const EdgeInsets.all(12),
       children: [
         _sectionCard(
-          title: 'Hero Movement (Walk / Dash / Run)',
-          accent: const Color(0xFF22D3EE),
+          title: 'Unified Movement & Turn-Boost Physics',
+          accent: const Color(0xFF34D399),
           children: [
-            const Padding(
-              padding: EdgeInsets.only(top: 2, bottom: 5),
-              child: Text(
-                'Movement Control Mode (Keyboard Only)',
-                style: TextStyle(
-                  color: Color(0xFFCBD5E1),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final mode in HeroMovementMode.values)
-                  ChoiceChip(
-                    label: Text(mode.label),
-                    selected: cfg.hero.movementMode == mode,
-                    selectedColor: const Color(0xFF0891B2),
-                    backgroundColor: const Color(0xFF1E293B),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    labelStyle: TextStyle(
-                      color: cfg.hero.movementMode == mode
-                          ? Colors.white
-                          : const Color(0xFFCBD5E1),
-                      fontWeight: FontWeight.w700,
-                      fontSize: 11,
-                    ),
-                    onSelected: (_) => _emitSliderConfig(
-                      cfg.copyWith(hero: cfg.hero.copyWith(movementMode: mode)),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0F172A),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: const Color(0xFF334155)),
-              ),
-              child: Text(
-                cfg.hero.movementMode.description,
-                style: const TextStyle(
-                  color: Color(0xFF94A3B8),
-                  fontSize: 10.5,
-                  height: 1.3,
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            if (cfg.hero.movementMode == HeroMovementMode.smoothTurn ||
-                cfg.hero.movementMode == HeroMovementMode.tankSteer)
-              _sliderRow(
-                label: 'Turn Time (per 45°)',
-                valueText:
-                    '${cfg.hero.turnTimePer45Seconds.toStringAsFixed(2)}s (${(45.0 / cfg.hero.turnTimePer45Seconds).round()}°/s)',
-                value: cfg.hero.turnTimePer45Seconds.clamp(0.05, 0.60),
-                min: 0.05,
-                max: 0.60,
-                onChanged: (v) => _emitSliderConfig(
-                  cfg.copyWith(
-                    hero: cfg.hero.copyWith(turnTimePer45Seconds: v),
-                  ),
-                ),
-              ),
-            if (cfg.hero.movementMode == HeroMovementMode.momentumDrift)
-              _sliderRow(
-                label: 'Drift Traction / Responsiveness',
-                valueText: cfg.hero.driftResponsiveness.toStringAsFixed(1),
-                value: cfg.hero.driftResponsiveness.clamp(2.0, 18.0),
-                min: 2.0,
-                max: 18.0,
-                onChanged: (v) => _emitSliderConfig(
-                  cfg.copyWith(
-                    hero: cfg.hero.copyWith(driftResponsiveness: v),
-                  ),
-                ),
-              ),
-            _checkboxRow(
-              label: 'Always Run (Hotkey: R)',
-              description: cfg.hero.alwaysRun
-                  ? 'ON: Moving immediately runs at Run Speed (2x tap still dashes)'
-                  : 'OFF: Normal Walk Speed (double-tap + hold to run)',
-              value: cfg.hero.alwaysRun,
+            _sliderRow(
+              label: 'Regular Run Speed (Base)',
+              valueText: '${cfg.hero.runSpeed.round()} px/s',
+              value: cfg.hero.runSpeed.clamp(100.0, 1000.0),
+              min: 100.0,
+              max: 1000.0,
               onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: v)),
+                cfg.copyWith(
+                  hero: cfg.hero.copyWith(runSpeed: v.roundToDouble()),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Base Acceleration (0 -> Run Speed)',
+              valueText: '${cfg.movement.baseAcceleration.round()} px/s²',
+              value: cfg.movement.baseAcceleration.clamp(100.0, 10000.0),
+              min: 100.0,
+              max: 10000.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(
+                    baseAcceleration: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Turn Speed Boost (+X% per 45° Turned)',
+              valueText:
+                  '+${cfg.movement.turnBoostPercentPer45Deg.toStringAsFixed(2)}%',
+              value: cfg.movement.turnBoostPercentPer45Deg.clamp(0.0, 200.0),
+              min: 0.0,
+              max: 200.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(turnBoostPercentPer45Deg: v),
+                ),
               ),
             ),
             _checkboxRow(
-              label: 'Walk during attacks & combos',
+              label: 'Calculate Turn Boost from Base Run Speed',
+              description: cfg.movement.boostFromBaseSpeed
+                  ? 'Checked: +X% boost is a percentage of regular Base Run Speed (additive)'
+                  : 'Unchecked: +X% boost is a percentage of Current Speed (multiplicative)',
+              value: cfg.movement.boostFromBaseSpeed,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(boostFromBaseSpeed: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Boost Diminishing Power (Higher Speed = Lower X%)',
+              valueText: cfg.movement.turnBoostDiminishPower.toStringAsFixed(2),
+              value: cfg.movement.turnBoostDiminishPower.clamp(0.0, 5.0),
+              min: 0.0,
+              max: 5.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(turnBoostDiminishPower: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Committed Turn Arc for Full Boost (Anti-Spam)',
+              valueText: cfg.movement.turnCommitFullDegrees <= 0.1
+                  ? 'OFF (0°)'
+                  : '${cfg.movement.turnCommitFullDegrees.round()}°',
+              value: cfg.movement.turnCommitFullDegrees.clamp(0.0, 120.0),
+              min: 0.0,
+              max: 120.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(
+                    turnCommitFullDegrees: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            if (cfg.movement.turnCommitFullDegrees > 0.1)
+              _sliderRow(
+                label: 'Anti-Spam Ramp Steepness (Higher = Less Spam Gain)',
+                valueText: cfg.movement.turnCommitRampExponent.toStringAsFixed(
+                  2,
+                ),
+                value: cfg.movement.turnCommitRampExponent.clamp(0.0, 5.0),
+                min: 0.0,
+                max: 5.0,
+                onChanged: (v) => _emitSliderConfig(
+                  cfg.copyWith(
+                    movement: cfg.movement.copyWith(turnCommitRampExponent: v),
+                  ),
+                ),
+              ),
+            _sliderRow(
+              label: 'Max Speed Cap (× Run Speed)',
+              valueText:
+                  '${cfg.movement.maxSpeedRunMultiplier.toStringAsFixed(1)}x (${(cfg.hero.runSpeed * cfg.movement.maxSpeedRunMultiplier).round()} px/s)',
+              value: cfg.movement.maxSpeedRunMultiplier.clamp(1.0, 20.0),
+              min: 1.0,
+              max: 20.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(maxSpeedRunMultiplier: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Straight-Line Excess Speed Decay (No Rotation)',
+              valueText:
+                  '${cfg.movement.straightExcessDecayPerSecond.round()} px/s²',
+              value: cfg.movement.straightExcessDecayPerSecond.clamp(
+                0.0,
+                2500.0,
+              ),
+              min: 0.0,
+              max: 2500.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(
+                    straightExcessDecayPerSecond: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Base Rotation Speed (at Low/Run Speed)',
+              valueText:
+                  '${cfg.movement.baseTurnRateDegreesPerSecond.round()}°/s',
+              value: cfg.movement.baseTurnRateDegreesPerSecond.clamp(
+                0.0,
+                720.0,
+              ),
+              min: 0.0,
+              max: 720.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(
+                    baseTurnRateDegreesPerSecond: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Rotation Slowdown Rate vs Speed (Scale)',
+              valueText:
+                  '${cfg.movement.highSpeedTurnPenaltyScale.toStringAsFixed(2)}x',
+              value: cfg.movement.highSpeedTurnPenaltyScale.clamp(0.0, 10.0),
+              min: 0.0,
+              max: 10.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(highSpeedTurnPenaltyScale: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Rotation Slowdown Curve vs Speed (Power)',
+              valueText: cfg.movement.highSpeedTurnPenaltyPower.toStringAsFixed(
+                2,
+              ),
+              value: cfg.movement.highSpeedTurnPenaltyPower.clamp(0.0, 5.0),
+              min: 0.0,
+              max: 5.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(highSpeedTurnPenaltyPower: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Min Rotation Speed Floor (at High Speed)',
+              valueText:
+                  '${cfg.movement.minTurnRateDegreesPerSecond.round()}°/s',
+              value: cfg.movement.minTurnRateDegreesPerSecond.clamp(0.0, 720.0),
+              min: 0.0,
+              max: 720.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(
+                    minTurnRateDegreesPerSecond: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Opposite-Direction Brake (135°–180° Rear Cone)',
+              valueText:
+                  '${cfg.movement.oppositeBrakeDeceleration.round()} px/s²',
+              value: cfg.movement.oppositeBrakeDeceleration.clamp(
+                100.0,
+                10000.0,
+              ),
+              min: 100.0,
+              max: 10000.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(
+                    oppositeBrakeDeceleration: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'No-Input Stop Deceleration (Keys Released)',
+              valueText:
+                  '${cfg.movement.noInputStopDeceleration.round()} px/s²',
+              value: cfg.movement.noInputStopDeceleration.clamp(0.0, 10000.0),
+              min: 0.0,
+              max: 10000.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(
+                    noInputStopDeceleration: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            const Divider(color: Color(0xFF334155), height: 14),
+            _checkboxRow(
+              label: 'Keep high momentum during attacks',
+              description: cfg.hero.keepMomentumDuringAttacks
+                  ? 'Checked: Preserves traversal speed above Run Speed while attacking (drive-by slashes)'
+                  : 'Unchecked: Attacking drops excess speed so close-quarters combat stays precise',
+              value: cfg.hero.keepMomentumDuringAttacks,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  hero: cfg.hero.copyWith(keepMomentumDuringAttacks: v),
+                ),
+              ),
+            ),
+            _checkboxRow(
+              label: 'Move during attacks & combos',
               description: cfg.hero.walkDuringAttacks
-                  ? 'Checked: Hero can move at Walk Speed while attacking and comboing'
-                  : 'Unchecked: Movement is locked during attacks (only attack-dash moves hero)',
+                  ? 'Checked: Hero can move at Run Speed while attacking and comboing'
+                  : 'Unchecked: Movement is locked during attacks (unless Keep Momentum is checked)',
               value: cfg.hero.walkDuringAttacks,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(hero: cfg.hero.copyWith(walkDuringAttacks: v)),
@@ -324,236 +463,30 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                 cfg.copyWith(hero: cfg.hero.copyWith(allowDashAttacks: v)),
               ),
             ),
-            _sliderRow(
-              label: 'Walk Speed',
-              valueText: '${cfg.hero.walkSpeed.toStringAsFixed(0)} px/s',
-              value: cfg.hero.walkSpeed.clamp(60.0, 450.0),
-              min: 60.0,
-              max: 450.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(hero: cfg.hero.copyWith(walkSpeed: v)),
-              ),
-            ),
-            _sliderRow(
-              label: 'Run Speed (Hold After Dash)',
-              valueText: '${cfg.hero.runSpeed.toStringAsFixed(0)} px/s',
-              value: cfg.hero.runSpeed.clamp(100.0, 650.0),
-              min: 100.0,
-              max: 650.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(hero: cfg.hero.copyWith(runSpeed: v)),
-              ),
-            ),
-            _sliderRow(
-              label: cfg.hero.movementMode == HeroMovementMode.tankSteer
-                  ? 'Dash Distance (2x W / 2x S)'
-                  : 'Movement Dash Distance (2x WASD)',
-              valueText: '${cfg.hero.dashDistance.toStringAsFixed(0)} px',
-              value: cfg.hero.dashDistance.clamp(0.0, 420.0),
-              min: 0.0,
-              max: 420.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(hero: cfg.hero.copyWith(dashDistance: v)),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        _sectionCard(
-          title: 'Roller-Blade Shrinking Sweet Spot (Space)',
-          accent: const Color(0xFF34D399),
-          children: [
-            _sliderRow(
-              label: 'Base Cruise Speed (× Run Speed)',
-              valueText:
-                  '${cfg.quakeSkate.baseSpeedRunMultiplier.toStringAsFixed(2)}x (${(cfg.hero.runSpeed * cfg.quakeSkate.baseSpeedRunMultiplier).round()} px/s)',
-              value: cfg.quakeSkate.baseSpeedRunMultiplier.clamp(0.8, 3.0),
-              min: 0.8,
-              max: 3.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(
-                    baseSpeedRunMultiplier: v,
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Peak Edge Acceleration (Uncapped)',
-              valueText: cfg.quakeSkate.strafeAcceleration.toStringAsFixed(2),
-              value: cfg.quakeSkate.strafeAcceleration.clamp(0.15, 3.0),
-              min: 0.15,
-              max: 3.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(strafeAcceleration: v),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Max Sweet-Spot Angle (at Base Speed)',
-              valueText: '${cfg.quakeSkate.maxSweetSpotDegrees.round()}°',
-              value: cfg.quakeSkate.maxSweetSpotDegrees.clamp(15.0, 44.0),
-              min: 15.0,
-              max: 44.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(
-                    maxSweetSpotDegrees: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Sweet-Spot Shrink Rate (vs Speed)',
-              valueText: cfg.quakeSkate.sweetSpotShrinkPower.toStringAsFixed(2),
-              value: cfg.quakeSkate.sweetSpotShrinkPower.clamp(0.5, 3.5),
-              min: 0.5,
-              max: 3.5,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(sweetSpotShrinkPower: v),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Outer-Edge Skill Ramp (Low Spam -> High Edge)',
-              valueText: cfg.quakeSkate.sweetSpotRampExponent.toStringAsFixed(2),
-              value: cfg.quakeSkate.sweetSpotRampExponent.clamp(0.5, 4.0),
-              min: 0.5,
-              max: 4.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(sweetSpotRampExponent: v),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Adjacent Key Camera Speed (±45°, e.g. W+D)',
-              valueText:
-                  '${cfg.quakeSkate.waCameraTurnRateDegreesPerSecond.round()}°/s',
-              value: cfg.quakeSkate.waCameraTurnRateDegreesPerSecond.clamp(
-                45.0,
-                300.0,
-              ),
-              min: 45.0,
-              max: 300.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(
-                    waCameraTurnRateDegreesPerSecond: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Wide Turn Camera Speed (90° Cornering)',
-              valueText:
-                  '${cfg.quakeSkate.adCameraTurnRateDegreesPerSecond.round()}°/s',
-              value: cfg.quakeSkate.adCameraTurnRateDegreesPerSecond.clamp(
-                60.0,
-                420.0,
-              ),
-              min: 60.0,
-              max: 420.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(
-                    adCameraTurnRateDegreesPerSecond: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Forward Key Recenter Speed (e.g. D / W+D)',
-              valueText:
-                  '${cfg.quakeSkate.wCameraRecenterRateDegreesPerSecond.round()}°/s',
-              value: cfg.quakeSkate.wCameraRecenterRateDegreesPerSecond.clamp(
-                25.0,
-                260.0,
-              ),
-              min: 25.0,
-              max: 260.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(
-                    wCameraRecenterRateDegreesPerSecond: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Velocity Turn Rate (Harder at High Speed)',
-              valueText:
-                  '${cfg.quakeSkate.baseTurnRateDegreesPerSecond.round()}°/s',
-              value: cfg.quakeSkate.baseTurnRateDegreesPerSecond.clamp(
-                50.0,
-                340.0,
-              ),
-              min: 50.0,
-              max: 340.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(
-                    baseTurnRateDegreesPerSecond: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Coast Friction (No Keys Held)',
-              valueText:
-                  '${cfg.quakeSkate.coastFrictionPerSecond.toStringAsFixed(2)}/s',
-              value: cfg.quakeSkate.coastFrictionPerSecond.clamp(0.0, 2.5),
-              min: 0.0,
-              max: 2.5,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(
-                    coastFrictionPerSecond: v,
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Opposite-Direction Brake Deceleration',
-              valueText: '${cfg.quakeSkate.brakeDeceleration.round()} px/s²',
-              value: cfg.quakeSkate.brakeDeceleration.clamp(250.0, 2200.0),
-              min: 250.0,
-              max: 2200.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(
-                    brakeDeceleration: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
+            const Divider(color: Color(0xFF334155), height: 14),
             _checkboxRow(
               label: 'Green Grass Friction (Race Track)',
-              description: cfg.quakeSkate.offTrackFrictionEnabled
-                  ? 'Checked: Skating off-track onto green grass slows you down'
+              description: cfg.movement.offTrackFrictionEnabled
+                  ? 'Checked: Running off-track onto green grass slows you down'
                   : 'Unchecked: Green grass friction disabled (full speed off-track)',
-              value: cfg.quakeSkate.offTrackFrictionEnabled,
+              value: cfg.movement.offTrackFrictionEnabled,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
-                  quakeSkate: cfg.quakeSkate.copyWith(
-                    offTrackFrictionEnabled: v,
-                  ),
+                  movement: cfg.movement.copyWith(offTrackFrictionEnabled: v),
                 ),
               ),
             ),
-            if (cfg.quakeSkate.offTrackFrictionEnabled)
+            if (cfg.movement.offTrackFrictionEnabled)
               _sliderRow(
                 label: 'Off-Track Grass Drag (Race Track)',
                 valueText:
-                    '${cfg.quakeSkate.offTrackDragPerSecond.toStringAsFixed(1)}/s',
-                value: cfg.quakeSkate.offTrackDragPerSecond.clamp(0.0, 6.0),
+                    '${cfg.movement.offTrackDragPerSecond.toStringAsFixed(1)}/s',
+                value: cfg.movement.offTrackDragPerSecond.clamp(0.0, 10.0),
                 min: 0.0,
-                max: 6.0,
+                max: 10.0,
                 onChanged: (v) => _emitSliderConfig(
                   cfg.copyWith(
-                    quakeSkate: cfg.quakeSkate.copyWith(offTrackDragPerSecond: v),
+                    movement: cfg.movement.copyWith(offTrackDragPerSecond: v),
                   ),
                 ),
               ),

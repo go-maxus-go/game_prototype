@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:combat_prototype/audio/combat_audio.dart';
 import 'package:combat_prototype/combat/combat_controller.dart';
 import 'package:combat_prototype/combat/movement_controller.dart';
-import 'package:combat_prototype/combat/quake_skate_controller.dart';
 import 'package:combat_prototype/config/game_config.dart';
 import 'package:combat_prototype/game/combat_game.dart';
 import 'package:combat_prototype/game/components/ability_components.dart';
@@ -161,7 +160,11 @@ void main() {
 
     test('Pressing attack before Hit window cancels current attack and restarts from frame 0', () {
       final cfg = GameConfig.defaults().copyWith(
-        combo: GameConfig.defaults().combo.copyWith(allowEarlyComboBuffer: false),
+        combo: GameConfig.defaults().combo.copyWith(
+          allowEarlyComboBuffer: false,
+          skipReturnOnCombo: false,
+          cancelHitOnEarlyPress: true,
+        ),
       );
       final hitLogs = <HitLogEntry>[];
       final ctrl = HeroCombatController(
@@ -212,7 +215,11 @@ void main() {
 
     test('Pressing attack during Return while combo is queued also cancels attack to frame 0', () {
       final cfg = GameConfig.defaults().copyWith(
-        combo: GameConfig.defaults().combo.copyWith(allowEarlyComboBuffer: false),
+        combo: GameConfig.defaults().combo.copyWith(
+          allowEarlyComboBuffer: false,
+          skipReturnOnCombo: false,
+          cancelHitOnEarlyPress: true,
+        ),
       );
       final hitLogs = <HitLogEntry>[];
       final ctrl = HeroCombatController(
@@ -303,7 +310,9 @@ void main() {
     );
 
     test('Infinite multiplicative combo scaling and every 3rd hit special across weapons', () {
-      final cfg = GameConfig.defaults();
+      final cfg = GameConfig.defaults().copyWith(
+        combo: GameConfig.defaults().combo.copyWith(skipReturnOnCombo: false),
+      );
       final startedSwings = <ActiveSwingSpec>[];
       final ctrl = HeroCombatController(
         config: cfg,
@@ -428,7 +437,9 @@ void main() {
     test(
       'Dash movement runs across Back Swing + Forward Swing and stops at Hit',
       () {
-        final cfg = GameConfig.defaults();
+        final cfg = GameConfig.defaults().copyWith(
+          hero: GameConfig.defaults().hero.copyWith(allowDashAttacks: true),
+        );
         final ctrl = HeroCombatController(
           config: cfg,
           onEnterHitPhase: (_) => false,
@@ -455,9 +466,16 @@ void main() {
       final yamlStr = original.toYamlString();
       final reparsed = GameConfig.fromYamlString(yamlStr);
 
-      expect(reparsed.hero.walkSpeed, original.hero.walkSpeed);
       expect(reparsed.hero.runSpeed, original.hero.runSpeed);
       expect(reparsed.hero.dashDistance, original.hero.dashDistance);
+      expect(
+        reparsed.movement.turnBoostPercentPer45Deg,
+        original.movement.turnBoostPercentPer45Deg,
+      );
+      expect(
+        reparsed.movement.baseTurnRateDegreesPerSecond,
+        original.movement.baseTurnRateDegreesPerSecond,
+      );
       expect(
         reparsed.combo.speedIncreasePercent,
         original.combo.speedIncreasePercent,
@@ -732,160 +750,311 @@ void main() {
     });
   });
 
-  group('HeroMovementController (walk, double-tap dash, diagonal chord, run)', () {
-    test('Single WASD press walks at walkSpeed and idles on release', () {
+  group('Unified Turn-Boost Movement Controller', () {
+    test('Single WASD press accelerates to regular runSpeed, stops quickly on release, and never triggers double-tap dash', () {
       final cfg = GameConfig.defaults();
       final move = HeroMovementController(config: cfg);
 
+      // Hold D -> ramps up cleanly to regular runSpeed (330 px/s)
       move.syncHeldMask(WasdBits.d, movementLocked: false);
-      expect(move.state, MovementState.walking);
+      for (var i = 0; i < 20; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.state, MovementState.moving);
       expect(move.facing, Direction8.east);
-      expect(move.currentVelocity.x, closeTo(cfg.hero.walkSpeed, 1e-5));
+      expect(move.currentSpeed, closeTo(cfg.hero.runSpeed, 1.0));
 
-      final disp = move.update(0.10, movementLocked: false);
-      expect(disp.x, closeTo(cfg.hero.walkSpeed * 0.10, 1e-5));
-
+      // Double-tapping D does NOT trigger any legacy dash or speed burst
       move.syncHeldMask(0, movementLocked: false);
-      expect(move.state, MovementState.idle);
-      expect(move.currentVelocity.length, 0.0);
-    });
-
-    test(
-      'Double-tap cardinal dashes exact dashDistance and runs when held',
-      () {
-        final cfg = GameConfig.defaults();
-        final move = HeroMovementController(config: cfg);
-
-        // Tap 1: press W at 0ms, release at 80ms
-        move.syncHeldMask(WasdBits.w, movementLocked: false);
-        move.update(0.08, movementLocked: false);
-        move.syncHeldMask(0, movementLocked: false);
-
-        // Tap 2: press W at 170ms and KEEP IT HELD!
-        move.update(0.09, movementLocked: false);
-        move.syncHeldMask(WasdBits.w, movementLocked: false);
-
-        expect(move.state, MovementState.dashing);
-        expect(move.dashDirection, Direction8.north);
-
-        // Integrate across dash duration
-        final totalDashDisp = Vector2.zero();
-        for (var i = 0; i < 10; i++) {
-          totalDashDisp.add(move.update(0.02, movementLocked: false));
-        }
-        expect(totalDashDisp.length, closeTo(cfg.hero.dashDistance, 0.5));
-
-        // Because W stayed pressed, hero immediately transitions to running at runSpeed!
-        expect(move.state, MovementState.running);
-        expect(move.currentVelocity.length, closeTo(cfg.hero.runSpeed, 1e-5));
-        expect(move.facing, Direction8.north);
-
-        // Releasing W returns to idle; next single W press walks again
-        move.syncHeldMask(0, movementLocked: false);
-        expect(move.state, MovementState.idle);
-        move.update(0.05, movementLocked: false);
-        move.syncHeldMask(WasdBits.w, movementLocked: false);
-        expect(move.state, MovementState.walking);
-      },
-    );
-
-    test('Double-tap diagonal chord WD + WD with delay between W and D dashes NE and runs NE when held', () {
-      final cfg = GameConfig.defaults();
-      final move = HeroMovementController(config: cfg);
-
-      // Tap 1: W at 0ms, D at 45ms, release W at 95ms, release D at 130ms
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
-      move.update(0.045, movementLocked: false);
-      move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
-      move.update(0.050, movementLocked: false);
+      move.update(0.04, movementLocked: false);
       move.syncHeldMask(WasdBits.d, movementLocked: false);
-      move.update(0.035, movementLocked: false);
+      move.update(0.02, movementLocked: false);
+      expect(move.currentSpeed, lessThanOrEqualTo(cfg.hero.runSpeed + 1e-3));
+
+      // Releasing all keys stops quickly -> idle
       move.syncHeldMask(0, movementLocked: false);
-
-      // Pause 85ms between Tap 1 and Tap 2
-      move.update(0.085, movementLocked: false);
-
-      // Tap 2: press W first, then D 55ms later, and KEEP WD HELD!
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
-      // Should wait briefly in chord grace instead of immediately dashing pure North!
-      expect(move.state, isNot(MovementState.dashing));
-      move.update(0.055, movementLocked: false);
-      move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
-
-      expect(move.state, MovementState.dashing);
-      expect(move.dashDirection, Direction8.northEast);
-      expect(move.facing, Direction8.northEast);
-
-      // Complete dash while holding WD -> transitions straight into running NE
-      move.update(cfg.hero.dashDuration + 0.01, movementLocked: false);
-      expect(move.state, MovementState.running);
-      expect(move.facing, Direction8.northEast);
-      expect(move.currentVelocity.length, closeTo(cfg.hero.runSpeed, 1e-4));
+      for (var i = 0; i < 20; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.state, MovementState.idle);
+      expect(move.currentSpeed, closeTo(0.0, 1e-5));
     });
 
-    test(
-      'Reversed diagonal chord order (WD then DW with delay) also dashes NE',
-      () {
-        final cfg = GameConfig.defaults();
-        final move = HeroMovementController(config: cfg);
+    test('Sinusoidal weaving accelerates continuously with diminishing X%, decays when straight, and turns slower at high speed', () {
+      final cfg = GameConfig.defaults().copyWith(
+        movement: GameConfig.defaults().movement.copyWith(
+          turnBoostPercentPer45Deg: 18.0,
+          straightExcessDecayPerSecond: 180.0,
+          baseTurnRateDegreesPerSecond: 420.0,
+        ),
+      );
+      final move = HeroMovementController(config: cfg);
 
-        // Tap 1: W then D
-        move.syncHeldMask(WasdBits.w, movementLocked: false);
-        move.update(0.04, movementLocked: false);
+      // Launch straight North to regular runSpeed (330 px/s)
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      for (var i = 0; i < 20; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.currentSpeed, closeTo(cfg.hero.runSpeed, 1.0));
+      final baseTurnRate = move.currentTurnRateDegreesPerSecond;
+      final baseBoostPct = move.currentTurnBoostPercentPer45Deg;
+      expect(baseTurnRate, closeTo(cfg.movement.baseTurnRateDegreesPerSecond, 1e-3));
+      expect(baseBoostPct, closeTo(cfg.movement.turnBoostPercentPer45Deg, 1e-3));
+
+      // Carve a sine wave going North: alternate W+D and W+A
+      var sawBoostingState = false;
+      for (var cycle = 0; cycle < 4; cycle++) {
         move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
-        move.update(0.05, movementLocked: false);
-        move.syncHeldMask(0, movementLocked: false);
+        for (var i = 0; i < 16; i++) {
+          move.update(0.02, movementLocked: false);
+          if (move.state == MovementState.boosting) sawBoostingState = true;
+        }
+        move.syncHeldMask(WasdBits.w | WasdBits.a, movementLocked: false);
+        for (var i = 0; i < 16; i++) {
+          move.update(0.02, movementLocked: false);
+          if (move.state == MovementState.boosting) sawBoostingState = true;
+        }
+      }
+      expect(sawBoostingState, isTrue);
+      final highSpeed = move.currentSpeed;
+      expect(highSpeed, greaterThan(cfg.hero.runSpeed * 1.50));
 
-        // Tap 2: D first, then W 50ms later
-        move.update(0.09, movementLocked: false);
-        move.syncHeldMask(WasdBits.d, movementLocked: false);
-        move.update(0.05, movementLocked: false);
-        move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+      // Higher speed => LOWER boost % (X) AND SLOWER rotation speed!
+      expect(move.currentTurnBoostPercentPer45Deg, lessThan(baseBoostPct * 0.72));
+      expect(move.currentTurnRateDegreesPerSecond, lessThan(baseTurnRate * 0.6));
 
-        expect(move.state, MovementState.dashing);
-        expect(move.dashDirection, Direction8.northEast);
-      },
-    );
+      // Keep holding one straight direction (W) without rotating -> excess speed decays smoothly back to runSpeed!
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      for (var i = 0; i < 40; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      final afterAlignSpeed = move.currentSpeed;
+      for (var i = 0; i < 60; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.currentSpeed, lessThan(afterAlignSpeed - 80.0));
+      expect(move.currentSpeed, greaterThanOrEqualTo(cfg.hero.runSpeed - 1e-3));
+    });
 
-    test(
-      'Releasing direction during dash ends dash in idle instead of running',
-      () {
-        final cfg = GameConfig.defaults();
-        final move = HeroMovementController(config: cfg);
+    test('Anti-spam committed turn arc: holding W+A then W+D accelerates far faster than spamming A/D rapidly', () {
+      final cfg = GameConfig.defaults();
 
-        move.syncHeldMask(WasdBits.s, movementLocked: false);
-        move.update(0.06, movementLocked: false);
-        move.syncHeldMask(0, movementLocked: false);
-        move.update(0.08, movementLocked: false);
-        move.syncHeldMask(WasdBits.s, movementLocked: false);
-        expect(move.state, MovementState.dashing);
-        expect(move.dashDirection, Direction8.south);
+      // 1. Spammer: runs North with W, rapidly alternates 1-frame A and D taps (jittering around North)
+      final spamMove = HeroMovementController(config: cfg);
+      spamMove.syncHeldMask(WasdBits.w, movementLocked: false);
+      for (var i = 0; i < 10; i++) {
+        spamMove.update(0.015, movementLocked: false);
+      }
+      for (var i = 0; i < 120; i++) {
+        final mask = i.isEven
+            ? (WasdBits.w | WasdBits.a)
+            : (WasdBits.w | WasdBits.d);
+        spamMove.syncHeldMask(mask, movementLocked: false);
+        spamMove.update(0.015, movementLocked: false);
+      }
+      final spamGain = spamMove.currentSpeed - cfg.hero.runSpeed;
 
-        // Release S halfway through dash
-        move.update(cfg.hero.dashDuration * 0.5, movementLocked: false);
-        move.syncHeldMask(0, movementLocked: false);
-        expect(move.state, MovementState.dashing);
+      // 2. Committed weaver: holds W+A until reaching NW, then holds W+D until reaching NE, repeating!
+      final carveMove = HeroMovementController(config: cfg);
+      carveMove.syncHeldMask(WasdBits.w, movementLocked: false);
+      for (var i = 0; i < 10; i++) {
+        carveMove.update(0.015, movementLocked: false);
+      }
+      var targetMask = WasdBits.w | WasdBits.a;
+      for (var i = 0; i < 120; i++) {
+        carveMove.syncHeldMask(targetMask, movementLocked: false);
+        carveMove.update(0.015, movementLocked: false);
+        final targetDir = WasdBits.toDirection8(targetMask)!;
+        final rem = normalizeAngleRadians(
+          targetDir.angleRadians - carveMove.facingAngleRadians,
+        ).abs();
+        if (rem < 0.03) {
+          targetMask = (targetMask == (WasdBits.w | WasdBits.a))
+              ? (WasdBits.w | WasdBits.d)
+              : (WasdBits.w | WasdBits.a);
+        }
+      }
+      final carveGain = carveMove.currentSpeed - cfg.hero.runSpeed;
 
-        // Finish dash -> idle (NOT running)
-        move.update(cfg.hero.dashDuration * 0.6, movementLocked: false);
-        expect(move.state, MovementState.idle);
-      },
-    );
+      // Committed W+A <-> W+D carving accelerates dramatically faster than rapid A/D spam!
+      expect(carveGain, greaterThan(45.0));
+      expect(carveGain, greaterThan(spamGain * 3.0));
+    });
 
-    test('Long walk hold or repeated identical mask never triggers accidental dash', () {
+    test('boostFromBaseSpeed calculates boost from base runSpeed instead of current speed, and highSpeedTurnPenaltyScale tunes rotation drop rate', () {
+      final baseDefaults = GameConfig.defaults();
+
+      // Compare boostFromBaseSpeed = false (from current speed) vs true (from base runSpeed)
+      // at high speed (> 2x runSpeed) with diminishPower = 0 so the difference is crystal clear!
+      final fromCurrentCfg = baseDefaults.copyWith(
+        movement: baseDefaults.movement.copyWith(
+          turnBoostPercentPer45Deg: 10.0,
+          turnBoostDiminishPower: 0.0,
+          boostFromBaseSpeed: false,
+          turnCommitFullDegrees: 0.0,
+          straightExcessDecayPerSecond: 0.0,
+        ),
+      );
+      final fromBaseCfg = fromCurrentCfg.copyWith(
+        movement: fromCurrentCfg.movement.copyWith(boostFromBaseSpeed: true),
+      );
+      expect(
+        GameConfig.fromYamlString(fromBaseCfg.toYamlString())
+            .movement
+            .boostFromBaseSpeed,
+        isTrue,
+      );
+
+      final mCurrent = HeroMovementController(config: fromCurrentCfg);
+      final mBase = HeroMovementController(config: fromBaseCfg);
+      // Both start from standstill and weave for 10 full 90° turns
+      for (final m in [mCurrent, mBase]) {
+        m.syncHeldMask(WasdBits.w, movementLocked: false);
+        for (var i = 0; i < 10; i++) {
+          m.update(0.02, movementLocked: false);
+        }
+        for (var c = 0; c < 6; c++) {
+          m.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+          for (var i = 0; i < 15; i++) {
+            m.update(0.02, movementLocked: false);
+          }
+          m.syncHeldMask(WasdBits.w | WasdBits.a, movementLocked: false);
+          for (var i = 0; i < 15; i++) {
+            m.update(0.02, movementLocked: false);
+          }
+        }
+      }
+      // Multiplicative (current speed) compounds noticeably faster than additive (base speed)!
+      expect(mCurrent.currentSpeed, greaterThan(mBase.currentSpeed * 1.15));
+      expect(mBase.currentSpeed, greaterThan(baseDefaults.hero.runSpeed * 1.5));
+
+      // highSpeedTurnPenaltyScale: higher scale drops rotation speed MUCH faster at the same excess speed!
+      final gentleScaleCfg = baseDefaults.copyWith(
+        movement: baseDefaults.movement.copyWith(
+          turnBoostPercentPer45Deg: 25.0,
+          highSpeedTurnPenaltyScale: 0.25,
+          highSpeedTurnPenaltyPower: 1.6,
+          straightExcessDecayPerSecond: 0.0,
+        ),
+      );
+      final steepScaleCfg = gentleScaleCfg.copyWith(
+        movement: gentleScaleCfg.movement.copyWith(
+          highSpeedTurnPenaltyScale: 4.0,
+        ),
+      );
+      final mGentle = HeroMovementController(config: gentleScaleCfg);
+      final mSteep = HeroMovementController(config: steepScaleCfg);
+      // Give both controllers elevated speed (> 500 px/s) and compare live turn rates
+      for (final m in [mGentle, mSteep]) {
+        m.syncHeldMask(WasdBits.w, movementLocked: false);
+        for (var i = 0; i < 8; i++) {
+          m.update(0.02, movementLocked: false);
+        }
+        m.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+        for (var i = 0; i < 15; i++) {
+          m.update(0.02, movementLocked: false);
+        }
+        m.syncHeldMask(WasdBits.w | WasdBits.a, movementLocked: false);
+        for (var i = 0; i < 20; i++) {
+          m.update(0.02, movementLocked: false);
+        }
+      }
+      expect(
+        mSteep.currentTurnRateDegreesPerSecond,
+        lessThan(mGentle.currentTurnRateDegreesPerSecond * 0.5),
+      );
+    });
+
+    test('Opposite-direction rear cone (135°..180°) rapidly brakes (not instant) and reverses cleanly', () {
       final cfg = GameConfig.defaults();
       final move = HeroMovementController(config: cfg);
 
-      // Hold W for 0.8s (long walk), release, and press W again 0.08s later
+      // Build speed North
       move.syncHeldMask(WasdBits.w, movementLocked: false);
-      move.update(0.40, movementLocked: false);
-      move.syncHeldMask(WasdBits.w, movementLocked: false); // repeat no-op
-      move.update(0.40, movementLocked: false);
-      move.syncHeldMask(0, movementLocked: false);
-      move.update(0.08, movementLocked: false);
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      for (var i = 0; i < 20; i++) {
+        move.update(0.02, movementLocked: false);
+      }
+      expect(move.currentVelocity.y, lessThan(-320.0));
 
-      expect(move.state, MovementState.walking);
+      // Test both 180° (S) and 135° rear diagonal (S+D)
+      for (final rearMask in [WasdBits.s, WasdBits.s | WasdBits.d]) {
+        move.reset(facingAngleRadians: Direction8.north.angleRadians);
+        move.syncHeldMask(WasdBits.w, movementLocked: false);
+        for (var i = 0; i < 20; i++) {
+          move.update(0.02, movementLocked: false);
+        }
+
+        // First tiny frame of rear input brakes rapidly (NOT instant flip!)
+        move.syncHeldMask(rearMask, movementLocked: false);
+        move.update(0.02, movementLocked: false);
+        expect(move.state, MovementState.braking);
+        expect(move.currentVelocity.y, lessThan(-100.0));
+        expect(move.currentSpeed, lessThan(cfg.hero.runSpeed - 30.0));
+
+        // After ~0.35s, finished braking and now moving strongly South (+Y)!
+        for (var i = 0; i < 20; i++) {
+          move.update(0.02, movementLocked: false);
+        }
+        expect(move.currentVelocity.y, greaterThan(180.0));
+        expect(move.state, MovementState.moving);
+      }
+    });
+
+    test('Extreme config values (0 to 720 deg/s rotation, 0 decay, 200% boost) work and round-trip YAML cleanly', () {
+      // 1. Extreme 0 deg/s rotation: hero cannot rotate off East
+      final zeroTurnCfg = GameConfig.defaults().copyWith(
+        movement: GameConfig.defaults().movement.copyWith(
+          baseTurnRateDegreesPerSecond: 0.0,
+          minTurnRateDegreesPerSecond: 0.0,
+          straightExcessDecayPerSecond: 0.0,
+        ),
+      );
+      final parsedZero = GameConfig.fromYamlString(zeroTurnCfg.toYamlString());
+      expect(parsedZero.movement.baseTurnRateDegreesPerSecond, 0.0);
+      expect(parsedZero.movement.straightExcessDecayPerSecond, 0.0);
+
+      final zeroMove = HeroMovementController(config: parsedZero);
+      zeroMove.syncHeldMask(WasdBits.d, movementLocked: false);
+      for (var i = 0; i < 15; i++) {
+        zeroMove.update(0.02, movementLocked: false);
+      }
+      final eastAngle = zeroMove.facingAngleRadians;
+      zeroMove.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+      for (var i = 0; i < 15; i++) {
+        zeroMove.update(0.02, movementLocked: false);
+      }
+      expect(zeroMove.facingAngleRadians, closeTo(eastAngle, 1e-6));
+
+      // 2. Extreme 720 deg/s rotation + 200% boost + 0° commit ramp + 15x cap round-trips YAML and turns 45° in ~0.0625s
+      final extremeCfg = GameConfig.defaults().copyWith(
+        movement: GameConfig.defaults().movement.copyWith(
+          baseTurnRateDegreesPerSecond: 720.0,
+          minTurnRateDegreesPerSecond: 720.0,
+          turnBoostPercentPer45Deg: 200.0,
+          turnCommitFullDegrees: 0.0,
+          maxSpeedRunMultiplier: 15.0,
+          oppositeBrakeDeceleration: 10000.0,
+          noInputStopDeceleration: 10000.0,
+        ),
+      );
+      final parsedExtreme = GameConfig.fromYamlString(extremeCfg.toYamlString());
+      expect(parsedExtreme.movement.baseTurnRateDegreesPerSecond, 720.0);
+      expect(parsedExtreme.movement.turnBoostPercentPer45Deg, 200.0);
+      expect(parsedExtreme.movement.turnCommitFullDegrees, 0.0);
+      expect(parsedExtreme.movement.maxSpeedRunMultiplier, 15.0);
+      expect(parsedExtreme.movement.oppositeBrakeDeceleration, 10000.0);
+      expect(parsedExtreme.movement.noInputStopDeceleration, 10000.0);
+
+      final fastMove = HeroMovementController(config: parsedExtreme);
+      fastMove.syncHeldMask(WasdBits.d, movementLocked: false);
+      for (var i = 0; i < 15; i++) {
+        fastMove.update(0.02, movementLocked: false);
+      }
+      fastMove.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+      // 720 deg/s * 0.065s = 46.8 deg -> completes full 45° turn in 0.065s and surges speed!
+      fastMove.update(0.065, movementLocked: false);
+      expect(fastMove.facing, Direction8.northEast);
+      expect(fastMove.currentSpeed, greaterThan(parsedExtreme.hero.runSpeed * 2.5));
     });
   });
 
@@ -993,7 +1162,9 @@ void main() {
     });
 
     test('Changing forwardSwing duration and chaining combos passes exact updated duration to Swing SFX', () {
-      var cfg = GameConfig.defaults();
+      var cfg = GameConfig.defaults().copyWith(
+        combo: GameConfig.defaults().combo.copyWith(skipReturnOnCombo: false),
+      );
       final audio = _RecordingAudioEngine();
       final combat = HeroCombatController(config: cfg);
       final targets = <CombatTarget>[
@@ -1231,184 +1402,8 @@ void main() {
     dummyImg.dispose();
   });
 
-  group('Keyboard-only Hero Movement Modes (Smooth Turn, Tank Steer, Momentum Drift)', () {
-    test('Smooth Turn Arrow: hero facing North pressing WD curves smoothly to NE over turnTimePer45Seconds', () {
-      final cfg = GameConfig.defaults().copyWith(
-        hero: GameConfig.defaults().hero.copyWith(
-          movementMode: HeroMovementMode.smoothTurn,
-          turnTimePer45Seconds: 0.20,
-          walkSpeed: 200.0,
-        ),
-      );
-      final move = HeroMovementController(config: cfg);
-      move.facing = Direction8.north;
-      expect(move.facingAngleRadians, closeTo(-math.pi / 2, 1e-6));
-
-      // Press W+D (target North-East = -pi/4, 45° clockwise from North)
-      move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
-      expect(move.state, MovementState.walking);
-      expect(move.targetAngleRadians, closeTo(-math.pi / 4, 1e-6));
-      // Must NOT snap immediately to NE
-      expect(move.facingAngleRadians, closeTo(-math.pi / 2, 1e-6));
-
-      // Advance 0.10s (half of 0.20s) -> arrow is halfway at -3*pi/8 (-67.5°) while moving!
-      final totalHalf = Vector2.zero();
-      for (var i = 0; i < 10; i++) {
-        totalHalf.add(move.update(0.01, movementLocked: false));
-      }
-      expect(move.facingAngleRadians, closeTo(-3 * math.pi / 8, 1e-3));
-      // Moved mostly North (-y) while already curving East (+x)
-      expect(totalHalf.y, lessThan(-15.0));
-      expect(totalHalf.x, greaterThan(3.0));
-      expect(totalHalf.length, closeTo(200.0 * 0.10, 0.8));
-
-      // Advance another 0.10s -> arrow completes smooth rotation to NE (-pi/4)
-      for (var i = 0; i < 10; i++) {
-        move.update(0.01, movementLocked: false);
-      }
-      expect(move.facingAngleRadians, closeTo(-math.pi / 4, 1e-3));
-      expect(move.facing, Direction8.northEast);
-
-      // Releasing stops cleanly while keeping the new NE heading
-      move.syncHeldMask(0, movementLocked: false);
-      expect(move.state, MovementState.idle);
-      expect(move.facing, Direction8.northEast);
-    });
-
-    test('Tank (W/S + A/D): A/D turns 360°, W moves forward, S backpedals facing forward, 2x W/S dashes', () {
-      final cfg = GameConfig.defaults().copyWith(
-        hero: GameConfig.defaults().hero.copyWith(
-          movementMode: HeroMovementMode.tankSteer,
-          turnTimePer45Seconds: 0.20,
-          walkSpeed: 200.0,
-          runSpeed: 340.0,
-          dashDistance: 120.0,
-          dashDuration: 0.20,
-        ),
-      );
-      final move = HeroMovementController(config: cfg);
-      move.facing = Direction8.east;
-
-      // Turn clockwise with D for 0.20s while standing still -> rotates 45° to South-East
-      move.syncHeldMask(WasdBits.d, movementLocked: false);
-      expect(move.isTankTurning, isTrue);
-      final idleTurnDelta = move.update(0.20, movementLocked: false);
-      expect(idleTurnDelta.length, closeTo(0.0, 1e-6));
-      expect(move.facingAngleRadians, closeTo(math.pi / 4, 1e-3));
-      expect(move.facing, Direction8.southEast);
-
-      // Hold W -> moves forward along South-East arrow at walkSpeed
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
-      final fwdDelta = move.update(0.10, movementLocked: false);
-      expect(fwdDelta.x, greaterThan(13.0));
-      expect(fwdDelta.y, greaterThan(13.0));
-      expect(fwdDelta.length, closeTo(20.0, 1e-3));
-
-      // Attack heading while holding W dashes along 360° arrow
-      final atkW = move.resolveAttackHeading();
-      expect(atkW.isDashing, isTrue);
-      expect(atkW.aimAngleRadians, closeTo(math.pi / 4, 1e-3));
-
-      // Hold S -> backpedals opposite arrow (North-West) at 65% speed while facing remains SE!
-      move.syncHeldMask(WasdBits.s, movementLocked: false);
-      expect(move.isBackpedaling, isTrue);
-      final backDelta = move.update(0.10, movementLocked: false);
-      expect(backDelta.x, lessThan(-8.0));
-      expect(backDelta.y, lessThan(-8.0));
-      expect(backDelta.length, closeTo(200.0 * 0.65 * 0.10, 1e-3));
-      expect(move.facingAngleRadians, closeTo(math.pi / 4, 1e-3));
-
-      // Release S and wait past double-tap window, then fresh double-tap S -> evasive backstep dash while STILL facing SE
-      move.syncHeldMask(0, movementLocked: false);
-      move.update(0.40, movementLocked: false);
-      move.syncHeldMask(WasdBits.s, movementLocked: false);
-      move.update(0.05, movementLocked: false);
-      move.syncHeldMask(0, movementLocked: false);
-      move.update(0.05, movementLocked: false);
-      move.syncHeldMask(WasdBits.s, movementLocked: false);
-      expect(move.state, MovementState.dashing);
-      expect(move.isBackpedaling, isTrue);
-      expect(move.facingAngleRadians, closeTo(math.pi / 4, 1e-3));
-      final backstepDisp = move.update(0.20, movementLocked: false);
-      expect(backstepDisp.x, lessThan(-80.0));
-      expect(backstepDisp.y, lessThan(-80.0));
-      expect(backstepDisp.length, closeTo(120.0, 1e-2));
-
-      // Fresh double-tap W + hold -> dashes forward along SE arrow, then transitions to running!
-      move.syncHeldMask(0, movementLocked: false);
-      move.update(0.40, movementLocked: false);
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
-      move.update(0.05, movementLocked: false);
-      move.syncHeldMask(0, movementLocked: false);
-      move.update(0.05, movementLocked: false);
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
-      expect(move.state, MovementState.dashing);
-      expect(move.isBackpedaling, isFalse);
-      final fwdDashDisp = move.update(0.20, movementLocked: false);
-      expect(fwdDashDisp.x, greaterThan(80.0));
-      expect(fwdDashDisp.y, greaterThan(80.0));
-      expect(move.state, MovementState.running);
-    });
-
-    test('Momentum Drift: accelerates smoothly, carves drift arc on 90° turn, and brakes on release', () {
-      final cfg = GameConfig.defaults().copyWith(
-        hero: GameConfig.defaults().hero.copyWith(
-          movementMode: HeroMovementMode.momentumDrift,
-          driftResponsiveness: 6.0,
-          walkSpeed: 220.0,
-        ),
-      );
-      final move = HeroMovementController(config: cfg);
-      move.facing = Direction8.east;
-
-      // Press D (East): first frame accelerates smoothly below full walkSpeed
-      move.syncHeldMask(WasdBits.d, movementLocked: false);
-      final firstStep = move.update(0.05, movementLocked: false);
-      expect(firstStep.x, greaterThan(0.0));
-      expect(firstStep.x / 0.05, lessThan(220.0));
-
-      // Build up full Eastward speed
-      for (var i = 0; i < 30; i++) {
-        move.update(0.02, movementLocked: false);
-      }
-      expect(move.momentumVelocity.x, greaterThan(200.0));
-
-      // Switch immediately to W (North) -> carves curved drift arc (+x AND -y simultaneously!)
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
-      final driftStep = move.update(0.08, movementLocked: false);
-      expect(driftStep.x, greaterThan(4.0));
-      expect(driftStep.y, lessThan(-2.0));
-      expect(move.facingAngleRadians, lessThan(0.0));
-      expect(move.facingAngleRadians, greaterThan(-math.pi / 2));
-
-      // Release all keys -> coasts smoothly to a stop and becomes idle
-      move.syncHeldMask(0, movementLocked: false);
-      final coastStep = move.update(0.05, movementLocked: false);
-      expect(coastStep.length, greaterThan(0.5));
-      for (var i = 0; i < 60; i++) {
-        move.update(0.02, movementLocked: false);
-      }
-      expect(move.state, MovementState.idle);
-      expect(move.momentumVelocity.length, closeTo(0.0, 1e-6));
-    });
-
-    test('YAML round-trip preserves movementMode, turnTimePer45Seconds, and driftResponsiveness', () {
-      for (final mode in HeroMovementMode.values) {
-        final cfg = GameConfig.defaults().copyWith(
-          hero: GameConfig.defaults().hero.copyWith(
-            movementMode: mode,
-            turnTimePer45Seconds: 0.32,
-            driftResponsiveness: 9.5,
-          ),
-        );
-        final parsed = GameConfig.fromYamlString(cfg.toYamlString());
-        expect(parsed.hero.movementMode, mode);
-        expect(parsed.hero.turnTimePer45Seconds, closeTo(0.32, 1e-6));
-        expect(parsed.hero.driftResponsiveness, closeTo(9.5, 1e-6));
-      }
-    });
-
-    testWidgets('TrainingConfigPanel switches all 4 movement modes and shows mode-specific sliders without overflow', (
+  group('TrainingConfigPanel Unified Movement Sliders', () {
+    testWidgets('TrainingConfigPanel renders unified movement sliders & checkboxes cleanly without overflow', (
       tester,
     ) async {
       var cfg = GameConfig.defaults();
@@ -1441,27 +1436,27 @@ void main() {
         cfg = GameConfig.defaults();
         await pumpPanel(viewSize);
 
-        for (final mode in HeroMovementMode.values) {
-          expect(find.text(mode.label), findsOneWidget);
-        }
+        expect(find.text('Unified Movement & Turn-Boost Physics'), findsOneWidget);
+        expect(find.text('Regular Run Speed (Base)'), findsOneWidget);
+        expect(find.text('Turn Speed Boost (+X% per 45° Turned)'), findsOneWidget);
+        expect(find.text('Base Rotation Speed (at Low/Run Speed)'), findsOneWidget);
 
-        // Switch to Smooth Turn Arrow -> Turn Time slider appears
-        await tester.tap(find.text(HeroMovementMode.smoothTurn.label));
+        // Scroll to and toggle Keep high momentum during attacks checkbox (default true -> false)
+        final keepMomFinder = find.text('Keep high momentum during attacks');
+        await tester.scrollUntilVisible(
+          keepMomFinder,
+          120,
+          scrollable: find.descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.ensureVisible(keepMomFinder);
         await tester.pumpAndSettle();
-        expect(cfg.hero.movementMode, HeroMovementMode.smoothTurn);
-        expect(find.text('Turn Time (per 45°)'), findsOneWidget);
-
-        // Switch to Tank Steer -> Turn Time slider remains visible & dash label updates
-        await tester.tap(find.text(HeroMovementMode.tankSteer.label));
+        expect(cfg.hero.keepMomentumDuringAttacks, isTrue);
+        await tester.tap(keepMomFinder);
         await tester.pumpAndSettle();
-        expect(cfg.hero.movementMode, HeroMovementMode.tankSteer);
-        expect(find.text('Turn Time (per 45°)'), findsOneWidget);
-
-        // Switch to Momentum Drift -> Drift Traction slider appears
-        await tester.tap(find.text(HeroMovementMode.momentumDrift.label));
-        await tester.pumpAndSettle();
-        expect(cfg.hero.movementMode, HeroMovementMode.momentumDrift);
-        expect(find.text('Drift Traction / Responsiveness'), findsOneWidget);
+        expect(cfg.hero.keepMomentumDuringAttacks, isFalse);
       }
 
       addTearDown(tester.view.resetPhysicalSize);
@@ -1556,217 +1551,6 @@ void main() {
       expect(game.activeHealthPacks, isEmpty);
 
       rec.endRecording().dispose();
-    });
-  });
-
-  group('Always Run toggle (Hotkey R)', () {
-    test('Always Run moves immediately at runSpeed across all 4 movement modes and toggles live mid-walk', () {
-      var cfg = GameConfig.defaults().copyWith(
-        hero: GameConfig.defaults().hero.copyWith(
-          walkSpeed: 180.0,
-          runSpeed: 340.0,
-          dashDistance: 120.0,
-          dashDuration: 0.20,
-          alwaysRun: false,
-        ),
-      );
-      final move = HeroMovementController(config: cfg);
-
-      // 1. Live toggle OFF -> ON -> OFF mid-walk in Instant 8-Way
-      move.syncHeldMask(WasdBits.d, movementLocked: false);
-      expect(move.state, MovementState.walking);
-      expect(move.update(0.10, movementLocked: false).x, closeTo(18.0, 1e-4));
-
-      cfg = cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: true));
-      move.updateConfig(cfg);
-      expect(move.state, MovementState.running);
-      expect(move.update(0.10, movementLocked: false).x, closeTo(34.0, 1e-4));
-
-      cfg = cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: false));
-      move.updateConfig(cfg);
-      expect(move.state, MovementState.walking);
-      expect(move.update(0.10, movementLocked: false).x, closeTo(18.0, 1e-4));
-
-      // 2. Always Run ON from idle across Smooth Turn, Tank Steer, and Momentum Drift
-      cfg = cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: true));
-      move.updateConfig(cfg);
-      move.syncHeldMask(0, movementLocked: false);
-
-      // Smooth Turn
-      cfg = cfg.copyWith(
-        hero: cfg.hero.copyWith(movementMode: HeroMovementMode.smoothTurn),
-      );
-      move.updateConfig(cfg);
-      move.facing = Direction8.east;
-      move.syncHeldMask(WasdBits.d, movementLocked: false);
-      expect(move.state, MovementState.running);
-      expect(move.update(0.10, movementLocked: false).x, closeTo(34.0, 1e-4));
-
-      // Tank Steer: W immediately runs at runSpeed, S still backpedals at 65% walkSpeed
-      move.syncHeldMask(0, movementLocked: false);
-      cfg = cfg.copyWith(
-        hero: cfg.hero.copyWith(movementMode: HeroMovementMode.tankSteer),
-      );
-      move.updateConfig(cfg);
-      move.facing = Direction8.east;
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
-      expect(move.state, MovementState.running);
-      expect(move.update(0.10, movementLocked: false).x, closeTo(34.0, 1e-4));
-      move.syncHeldMask(WasdBits.s, movementLocked: false);
-      expect(move.state, MovementState.walking);
-      expect(
-        move.update(0.10, movementLocked: false).x,
-        closeTo(-180.0 * 0.65 * 0.10, 1e-4),
-      );
-
-      // Momentum Drift: accelerates toward runSpeed (exceeds walkSpeed quickly)
-      move.syncHeldMask(0, movementLocked: false);
-      cfg = cfg.copyWith(
-        hero: cfg.hero.copyWith(
-          movementMode: HeroMovementMode.momentumDrift,
-          driftResponsiveness: 10.0,
-        ),
-      );
-      move.updateConfig(cfg);
-      move.syncHeldMask(WasdBits.d, movementLocked: false);
-      expect(move.state, MovementState.running);
-      for (var i = 0; i < 20; i++) {
-        move.update(0.02, movementLocked: false);
-      }
-      expect(move.momentumVelocity.x, greaterThan(300.0));
-
-      // Quick direction reversals (A -> brief coast -> D, and A -> A+D overlap -> D)
-      // must stay in Always Run (running at runSpeed), never dropping to walkSpeed!
-      move.syncHeldMask(WasdBits.a, movementLocked: false);
-      for (var i = 0; i < 20; i++) {
-        move.update(0.02, movementLocked: false);
-      }
-      expect(move.state, MovementState.running);
-      expect(move.momentumVelocity.x, lessThan(-280.0));
-
-      // Case A: brief release gap while still coasting stays running (never flickers to WALK) until idle
-      move.syncHeldMask(0, movementLocked: false);
-      move.update(0.02, movementLocked: false);
-      expect(move.state, MovementState.running);
-      move.syncHeldMask(WasdBits.d, movementLocked: false);
-      expect(move.state, MovementState.running);
-      for (var i = 0; i < 30; i++) {
-        move.update(0.02, movementLocked: false);
-      }
-      expect(move.state, MovementState.running);
-      expect(move.momentumVelocity.x, greaterThan(300.0));
-
-      // Case B: overlapping opposite keys (D -> A+D -> A)
-      move.syncHeldMask(WasdBits.d | WasdBits.a, movementLocked: false);
-      move.update(0.02, movementLocked: false);
-      move.syncHeldMask(WasdBits.a, movementLocked: false);
-      expect(move.state, MovementState.running);
-      for (var i = 0; i < 30; i++) {
-        move.update(0.02, movementLocked: false);
-      }
-      expect(move.state, MovementState.running);
-      expect(move.momentumVelocity.x, lessThan(-300.0));
-
-      // Tank Steer: direct S (backpedal) -> W (forward) with Always Run immediately runs!
-      cfg = cfg.copyWith(
-        hero: cfg.hero.copyWith(movementMode: HeroMovementMode.tankSteer),
-      );
-      move.updateConfig(cfg);
-      move.facing = Direction8.east;
-      move.syncHeldMask(WasdBits.s, movementLocked: false);
-      expect(move.state, MovementState.walking);
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
-      expect(move.state, MovementState.running);
-      expect(move.update(0.10, movementLocked: false).x, closeTo(34.0, 1e-4));
-    });
-
-    test('Hotkey R toggles Always Run in CombatPrototypeGame and YAML round-trips alwaysRun', () {
-      final cfg = GameConfig.defaults();
-      expect(cfg.hero.alwaysRun, isFalse);
-
-      final parsedTrue = GameConfig.fromYamlString(
-        cfg.copyWith(hero: cfg.hero.copyWith(alwaysRun: true)).toYamlString(),
-      );
-      expect(parsedTrue.hero.alwaysRun, isTrue);
-
-      final game = CombatPrototypeGame(
-        initialConfig: cfg,
-        initialYamlSource: cfg.toYamlString(),
-      );
-      final sprites = SpriteBank(Images());
-      final arena = RoomArena(
-        roomType: RoomType.training,
-        arenaWidth: 1280,
-        arenaHeight: 820,
-        sprites: sprites,
-        obstacles: const [],
-        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
-      );
-      game.sprites = sprites;
-      game.combat = HeroCombatController(config: cfg);
-      game.movement = HeroMovementController(config: cfg);
-      game.hero = HeroComponent(
-        startPos: Vector2(400, 400),
-        sprites: sprites,
-        combat: game.combat,
-        movement: game.movement,
-        configGetter: () => game.config,
-        arenaGetter: () => arena,
-        targetsGetter: () => const [],
-        onHeroDied: () {},
-      );
-      game.isReady = true;
-
-      const rDown = KeyDownEvent(
-        physicalKey: PhysicalKeyboardKey.keyR,
-        logicalKey: LogicalKeyboardKey.keyR,
-        timeStamp: Duration(milliseconds: 100),
-      );
-      game.onKeyEvent(rDown, {LogicalKeyboardKey.keyR});
-      expect(game.config.hero.alwaysRun, isTrue);
-      expect(game.movement.alwaysRun, isTrue);
-      expect(game.hudNotifier.value.alwaysRun, isTrue);
-
-      // Second R press toggles back OFF
-      game.onKeyEvent(rDown, {LogicalKeyboardKey.keyR});
-      expect(game.config.hero.alwaysRun, isFalse);
-      expect(game.movement.alwaysRun, isFalse);
-      expect(game.hudNotifier.value.alwaysRun, isFalse);
-    });
-
-    testWidgets('HUD Always Run pill toggles state and lays out cleanly without overflow', (
-      tester,
-    ) async {
-      final cfg = GameConfig.defaults();
-      final game = CombatPrototypeGame(
-        initialConfig: cfg,
-        initialYamlSource: cfg.toYamlString(),
-      );
-      tester.view.physicalSize = const Size(1280, 720);
-      tester.view.devicePixelRatio = 1.0;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: GameHudOverlay(
-              game: game,
-              isConfigOpen: false,
-              onToggleConfig: () {},
-              onRestoreGameFocus: () {},
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('[R] RUN: OFF'), findsOneWidget);
-
-      await tester.tap(find.text('[R] RUN: OFF'));
-      await tester.pumpAndSettle();
-      expect(game.config.hero.alwaysRun, isTrue);
-      expect(find.text('[R] RUN: ON'), findsOneWidget);
-
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
     });
   });
 
@@ -2072,10 +1856,13 @@ void main() {
       }
 
       // 2. Pressing K during Attack #1 Return or during Attack #2 Back Swing ALSO finishes JJ as a combo and stops!
+      final noSkipBase = base.copyWith(
+        combo: base.combo.copyWith(skipReturnOnCombo: false),
+      );
       for (final pressDuringReturn in [true, false]) {
         final swings = <ActiveSwingSpec>[];
         final ctrl = HeroCombatController(
-          config: base,
+          config: noSkipBase,
           onEnterHitPhase: (_) => true,
           onUpdateHitPhase: (_) => true,
           onSwingStarted: swings.add,
@@ -2199,20 +1986,20 @@ void main() {
       expect(ctrl.speedMultiplier, greaterThan(1.0));
     });
 
-    test('skipReturnOnCombo defaults to false (plays full Return) and skips Return when enabled, with YAML round-trip', () {
+    test('skipReturnOnCombo defaults to true (skips Return) and plays full Return when disabled, with YAML round-trip', () {
       final defaultCfg = GameConfig.defaults();
-      expect(defaultCfg.combo.skipReturnOnCombo, isFalse);
+      expect(defaultCfg.combo.skipReturnOnCombo, isTrue);
 
-      final skipCfg = defaultCfg.copyWith(
-        combo: defaultCfg.combo.copyWith(skipReturnOnCombo: true),
+      final noSkipCfg = defaultCfg.copyWith(
+        combo: defaultCfg.combo.copyWith(skipReturnOnCombo: false),
       );
-      final roundTripped = GameConfig.fromYamlString(skipCfg.toYamlString());
-      expect(roundTripped.combo.skipReturnOnCombo, isTrue);
+      final roundTripped = GameConfig.fromYamlString(noSkipCfg.toYamlString());
+      expect(roundTripped.combo.skipReturnOnCombo, isFalse);
       expect(roundTripped.combo.allowEarlyComboBuffer, isTrue);
 
-      // 1. Default (skipReturnOnCombo: false): plays Return before starting Attack #2
+      // 1. Disabled (skipReturnOnCombo: false): plays Return before starting Attack #2
       final ctrlNormal = HeroCombatController(
-        config: defaultCfg,
+        config: noSkipCfg,
         onEnterHitPhase: (_) => true,
         onUpdateHitPhase: (_) => true,
       );
@@ -2230,9 +2017,9 @@ void main() {
       expect(swingsSeen, 1);
       expect(sawReturnBetweenSwings, isTrue);
 
-      // 2. Enabled (skipReturnOnCombo: true): skips Return completely on BOTH early-buffered AND timed Hit combos!
+      // 2. Default (skipReturnOnCombo: true): skips Return completely on BOTH early-buffered AND timed Hit combos!
       final ctrlSkip = HeroCombatController(
-        config: skipCfg,
+        config: defaultCfg,
         onEnterHitPhase: (_) => true,
         onUpdateHitPhase: (_) => true,
       );
@@ -2273,7 +2060,10 @@ void main() {
       final parsed = GameConfig.fromYamlString(enabled.toYamlString());
       expect(parsed.hero.walkDuringAttacks, isTrue);
 
-      // When walkDuringAttacks is false, holding WASD during a stationary attack produces zero walk displacement
+      // When both walkDuringAttacks and keepMomentumDuringAttacks are false, holding WASD during a stationary attack produces zero displacement
+      final lockedCfg = def.copyWith(
+        hero: def.hero.copyWith(keepMomentumDuringAttacks: false),
+      );
       final sprites = SpriteBank(Images());
       final arena = RoomArena(
         roomType: RoomType.training,
@@ -2283,14 +2073,14 @@ void main() {
         obstacles: const [],
         visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
       );
-      final move = HeroMovementController(config: def);
-      final combat = HeroCombatController(config: def);
+      final move = HeroMovementController(config: lockedCfg);
+      final combat = HeroCombatController(config: lockedCfg);
       final hero = HeroComponent(
         startPos: Vector2(500, 500),
         sprites: sprites,
         combat: combat,
         movement: move,
-        configGetter: () => def,
+        configGetter: () => lockedCfg,
         arenaGetter: () => arena,
         targetsGetter: () => const [],
         onHeroDied: () {},
@@ -2307,21 +2097,22 @@ void main() {
       expect(hero.position.y, closeTo(startPos.y, 1e-6));
     });
 
-    test('When walkDuringAttacks is true, hero walks at walkSpeed (never runSpeed) during attacks & combos across movement modes', () {
+    test('When walkDuringAttacks is true, hero moves capped at runSpeed during attacks; keepMomentumDuringAttacks preserves excess traversal speed', () {
       var cfg = GameConfig.defaults().copyWith(
         hero: GameConfig.defaults().hero.copyWith(
-          walkSpeed: 200.0,
-          runSpeed: 360.0,
-          alwaysRun: true,
+          runSpeed: 300.0,
           walkDuringAttacks: true,
-          movementMode: HeroMovementMode.instant8Way,
+          keepMomentumDuringAttacks: false,
+        ),
+        movement: GameConfig.defaults().movement.copyWith(
+          turnBoostPercentPer45Deg: 18.0,
         ),
       );
       final sprites = SpriteBank(Images());
       final arena = RoomArena(
         roomType: RoomType.training,
-        arenaWidth: 1600,
-        arenaHeight: 1000,
+        arenaWidth: 2600,
+        arenaHeight: 1600,
         sprites: sprites,
         obstacles: const [],
         visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
@@ -2338,7 +2129,6 @@ void main() {
         targetsGetter: () => const [],
         onHeroDied: () {},
       );
-      // Simulate every swing connecting with a target so the full JJL combo executes
       final comboSwings = <ActiveSwingSpec>[];
       final origSwingStarted = combat.onSwingStarted;
       combat.onEnterHitPhase = (_) => true;
@@ -2348,100 +2138,80 @@ void main() {
         comboSwings.add(s);
       };
 
-      // 1. Instant 8-Way: even with alwaysRun: true, holding D during an attack moves at exact walkSpeed (200 px/s)
+      // 1. Build high traversal speed (> 480 px/s) by weaving, then start a JJL combo with keepMomentumDuringAttacks: false
+      move.syncHeldMask(WasdBits.d, movementLocked: false);
+      for (var i = 0; i < 15; i++) {
+        hero.stepHero(0.02, heldWasd: Direction8.east);
+      }
+      for (var cycle = 0; cycle < 3; cycle++) {
+        move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+        for (var i = 0; i < 10; i++) {
+          hero.stepHero(0.02, heldWasd: Direction8.northEast);
+        }
+        move.syncHeldMask(WasdBits.s | WasdBits.d, movementLocked: false);
+        for (var i = 0; i < 10; i++) {
+          hero.stepHero(0.02, heldWasd: Direction8.southEast);
+        }
+      }
+      expect(move.currentSpeed, greaterThan(450.0));
+
+      // Attacking drops excess speed cleanly down to runSpeed (300) and moves smoothly during JJL!
       combat.requestAttack(AttackKind.light, dashAttack: false);
       combat.requestAttack(AttackKind.light, dashAttack: false);
-      combat.requestAttack(AttackKind.strong, dashAttack: false); // JJL combo!
+      combat.requestAttack(AttackKind.strong, dashAttack: false);
+      expect(move.currentSpeed, lessThanOrEqualTo(300.0 + 1e-3));
+
       move.syncHeldMask(WasdBits.d, movementLocked: true);
-
-      final x0 = hero.position.x;
-      hero.stepHero(0.10, heldWasd: Direction8.east);
-      expect(hero.position.x - x0, closeTo(20.0, 1e-3)); // 200 * 0.10, NOT 360 * 0.10!
-      expect(move.state, MovementState.walking);
-
-      // Continue walking throughout the entire JJL combo!
-      var elapsed = 0.0;
       final comboStartX = hero.position.x;
+      var elapsed = 0.0;
       while (!combat.canWalkNormally && elapsed < 3.0) {
-        const dt = 0.01;
-        hero.stepHero(dt, heldWasd: Direction8.east);
-        elapsed += dt;
+        hero.stepHero(0.01, heldWasd: Direction8.east);
+        expect(move.currentSpeed, lessThanOrEqualTo(300.0 + 1e-3));
+        elapsed += 0.01;
       }
       expect(combat.canWalkNormally, isTrue);
       expect(comboSwings.length, 3);
       expect(comboSwings.last.comboMove?.sequenceCode, 'JJL');
-      // Hero walked smoothly during the whole 3-hit combo at exact walkSpeed (200 px/s, never 360 runSpeed!)
       expect(hero.position.x - comboStartX, greaterThan(150.0));
-      expect((hero.position.x - comboStartX) / elapsed, closeTo(200.0, 2.5));
 
-      // 2. Smooth Turn: hero curves at walkSpeed during attack
+      // 2. With keepMomentumDuringAttacks: true, high traversal speed (> 450 px/s) is PRESERVED during an attack!
       cfg = cfg.copyWith(
         hero: cfg.hero.copyWith(
-          movementMode: HeroMovementMode.smoothTurn,
-          turnTimePer45Seconds: 0.20,
+          walkDuringAttacks: false,
+          keepMomentumDuringAttacks: true,
         ),
       );
       move.updateConfig(cfg);
       combat.updateConfig(cfg);
-      move.facing = Direction8.north;
-      combat.requestAttack(
-        AttackKind.medium,
-        aimAngleRadians: move.facingAngleRadians,
-        dashAttack: false,
-      );
-      move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: true);
-      final smoothStart = hero.position.clone();
-      for (var i = 0; i < 10; i++) {
-        hero.stepHero(0.01, heldWasd: Direction8.northEast);
-      }
-      final smoothDelta = hero.position - smoothStart;
-      expect(smoothDelta.length, closeTo(20.0, 1.0));
-      expect(smoothDelta.y, lessThan(-15.0));
-      expect(smoothDelta.x, greaterThan(3.0));
-
-      // 3. Tank Steer: W walks forward at walkSpeed, S backpedals at 65% walkSpeed during attack
-      combat.resetAll();
-      cfg = cfg.copyWith(
-        hero: cfg.hero.copyWith(movementMode: HeroMovementMode.tankSteer),
-      );
-      move.updateConfig(cfg);
-      combat.updateConfig(cfg);
-      move.facing = Direction8.east;
-      combat.requestAttack(
-        AttackKind.strong,
-        aimAngleRadians: move.facingAngleRadians,
-        dashAttack: false,
-      );
-      move.syncHeldMask(WasdBits.s, movementLocked: true);
-      final tankStartX = hero.position.x;
-      hero.stepHero(0.10, heldWasd: Direction8.south);
-      expect(hero.position.x - tankStartX, closeTo(-200.0 * 0.65 * 0.10, 1e-3));
-
-      // 4. Momentum Drift: capped at walkSpeed (never accelerates to runSpeed 360) during attack!
-      combat.resetAll();
-      cfg = cfg.copyWith(
-        hero: cfg.hero.copyWith(
-          movementMode: HeroMovementMode.momentumDrift,
-          driftResponsiveness: 12.0,
-        ),
-      );
-      move.updateConfig(cfg);
-      combat.updateConfig(cfg);
+      hero.position.setValues(500, 500);
+      move.reset();
       move.syncHeldMask(WasdBits.d, movementLocked: false);
-      for (var i = 0; i < 30; i++) {
-        move.update(0.02, movementLocked: false);
+      for (var i = 0; i < 15; i++) {
+        hero.stepHero(0.02, heldWasd: Direction8.east);
       }
-      expect(move.momentumVelocity.x, greaterThan(300.0)); // was running fast!
+      for (var cycle = 0; cycle < 3; cycle++) {
+        move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+        for (var i = 0; i < 10; i++) {
+          hero.stepHero(0.02, heldWasd: Direction8.northEast);
+        }
+        move.syncHeldMask(WasdBits.s | WasdBits.d, movementLocked: false);
+        for (var i = 0; i < 10; i++) {
+          hero.stepHero(0.02, heldWasd: Direction8.southEast);
+        }
+      }
+      final preAttackSpeed = move.currentSpeed;
+      expect(preAttackSpeed, greaterThan(450.0));
+
       combat.requestAttack(AttackKind.strong, dashAttack: false);
-      // Starting attack clamps drift velocity to walkSpeed (200)
-      expect(move.momentumVelocity.length, lessThanOrEqualTo(200.0 + 1e-3));
-      final driftStartX = hero.position.x;
-      hero.stepHero(0.10, heldWasd: Direction8.east);
-      expect(hero.position.x - driftStartX, lessThanOrEqualTo(20.5));
-      expect(hero.position.x - driftStartX, greaterThan(15.0));
+      expect(move.currentSpeed, closeTo(preAttackSpeed, 1e-2));
+      final xBeforeDriveBy = hero.position.x;
+      for (var i = 0; i < 10; i++) {
+        hero.stepHero(0.01, heldWasd: Direction8.east);
+      }
+      expect(hero.position.x - xBeforeDriveBy, greaterThan(35.0));
     });
 
-    testWidgets('TrainingConfigPanel Walk during attacks & combos checkbox toggles config cleanly', (
+    testWidgets('TrainingConfigPanel Move during attacks & combos checkbox toggles config cleanly', (
       tester,
     ) async {
       var cfg = GameConfig.defaults();
@@ -2468,11 +2238,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final labelFinder = find.text('Walk during attacks & combos');
+      final labelFinder = find.text('Move during attacks & combos');
+      await tester.scrollUntilVisible(
+        labelFinder,
+        120,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.ensureVisible(labelFinder);
+      await tester.pumpAndSettle();
       expect(labelFinder, findsOneWidget);
       expect(cfg.hero.walkDuringAttacks, isFalse);
 
-      await tester.ensureVisible(labelFinder);
       await tester.tap(labelFinder);
       await tester.pumpAndSettle();
       expect(cfg.hero.walkDuringAttacks, isTrue);
@@ -2483,31 +2262,32 @@ void main() {
   });
 
   group('Dash attacks toggle (hero.allowDashAttacks)', () {
-    test('Defaults to true, round-trips YAML, and disables attack-dash across all 4 movement modes while keeping aim direction', () {
+    test('Defaults to false, round-trips YAML, and disables attack-dash while keeping aim direction', () {
       final def = GameConfig.defaults();
-      expect(def.hero.allowDashAttacks, isTrue);
+      expect(def.hero.allowDashAttacks, isFalse);
+
+      final enabled = def.copyWith(
+        hero: def.hero.copyWith(allowDashAttacks: true),
+      );
+      final parsedEnabled = GameConfig.fromYamlString(enabled.toYamlString());
+      expect(parsedEnabled.hero.allowDashAttacks, isTrue);
 
       final disabled = def.copyWith(
-        hero: def.hero.copyWith(allowDashAttacks: false),
+        hero: def.hero.copyWith(
+          allowDashAttacks: false,
+          keepMomentumDuringAttacks: false,
+        ),
       );
       final parsed = GameConfig.fromYamlString(disabled.toYamlString());
       expect(parsed.hero.allowDashAttacks, isFalse);
 
-      // 1. resolveAttackHeading() returns isDashing: false across all 4 movement modes, while preserving aim!
-      for (final mode in HeroMovementMode.values) {
-        final modeCfg = disabled.copyWith(
-          hero: disabled.hero.copyWith(movementMode: mode),
-        );
-        final move = HeroMovementController(config: modeCfg);
-        move.facing = Direction8.south;
-        move.syncHeldMask(WasdBits.w, movementLocked: false);
-        final heading = move.resolveAttackHeading();
-        expect(heading.isDashing, isFalse);
-        if (mode == HeroMovementMode.instant8Way) {
-          // Pressing W + J still aims North, just without dashing!
-          expect(heading.direction, Direction8.north);
-        }
-      }
+      // 1. resolveAttackHeading() returns isDashing: false while preserving aim!
+      final moveCheck = HeroMovementController(config: disabled);
+      moveCheck.facing = Direction8.south;
+      moveCheck.syncHeldMask(WasdBits.w, movementLocked: false);
+      final headingCheck = moveCheck.resolveAttackHeading();
+      expect(headingCheck.isDashing, isFalse);
+      expect(headingCheck.direction, Direction8.north);
 
       // 2. HeroCombatController + HeroComponent: W + J produces ZERO dash displacement when allowDashAttacks is false
       final sprites = SpriteBank(Images());
@@ -2581,13 +2361,22 @@ void main() {
       await tester.pumpAndSettle();
 
       final labelFinder = find.text('Dash attacks (WASD + J/K/L)');
-      expect(labelFinder, findsOneWidget);
-      expect(cfg.hero.allowDashAttacks, isTrue);
-
+      await tester.scrollUntilVisible(
+        labelFinder,
+        120,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.ensureVisible(labelFinder);
+      await tester.pumpAndSettle();
+      expect(labelFinder, findsOneWidget);
+      expect(cfg.hero.allowDashAttacks, isFalse);
+
       await tester.tap(labelFinder);
       await tester.pumpAndSettle();
-      expect(cfg.hero.allowDashAttacks, isFalse);
+      expect(cfg.hero.allowDashAttacks, isTrue);
 
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -2596,11 +2385,11 @@ void main() {
     test('Moving during a combo (early-dialed or Hit-window timed) never changes the combo attack direction', () {
       var cfg = GameConfig.defaults().copyWith(
         hero: GameConfig.defaults().hero.copyWith(
-          walkSpeed: 200.0,
+          runSpeed: 240.0,
           walkDuringAttacks: true,
           allowDashAttacks: false,
-          movementMode: HeroMovementMode.instant8Way,
         ),
+        combo: GameConfig.defaults().combo.copyWith(skipReturnOnCombo: false),
       );
       final sprites = SpriteBank(Images());
       final arena = RoomArena(
@@ -2800,105 +2589,6 @@ void main() {
       expect(progressUpdates, greaterThanOrEqualTo(15));
       expect(hudRebuilds, lessThanOrEqualTo(3));
     });
-
-    test('Momentum Drift with Always Run never drops to WALK during coasting, dash end, attacks, or pre-ready toggle', () {
-      var cfg = GameConfig.defaults();
-      cfg = cfg.copyWith(
-        hero: cfg.hero.copyWith(
-          movementMode: HeroMovementMode.momentumDrift,
-          alwaysRun: false,
-          walkDuringAttacks: true,
-        ),
-      );
-
-      final game = CombatPrototypeGame(
-        initialConfig: cfg,
-        initialYamlSource: cfg.toYamlString(),
-      );
-      final sprites = SpriteBank(Images());
-      final arena = RoomArena(
-        roomType: RoomType.training,
-        arenaWidth: 1280,
-        arenaHeight: 820,
-        sprites: sprites,
-        obstacles: const [],
-        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
-      );
-      game.combat = HeroCombatController(config: cfg);
-      game.movement = HeroMovementController(config: cfg);
-      game.hero = HeroComponent(
-        startPos: Vector2(400, 400),
-        sprites: sprites,
-        combat: game.combat,
-        movement: game.movement,
-        configGetter: () => game.config,
-        arenaGetter: () => arena,
-        targetsGetter: () => const [],
-        onHeroDied: () {},
-      );
-      game.onGameResize(Vector2(1280, 720));
-
-      // Simulate toggling Always Run BEFORE isReady becomes true (e.g. during onLoad await)
-      game.toggleAlwaysRun();
-      expect(game.config.hero.alwaysRun, isTrue);
-      expect(game.hudNotifier.value.alwaysRun, isTrue);
-      game.isReady = true;
-
-      // On the very next update, movement.config must auto-sync to game.config
-      game.update(0.016);
-      expect(game.movement.alwaysRun, isTrue);
-
-      // Randomized 2,000-frame stress test across single-taps, releases, chords, dashes, and attacks
-      final rng = math.Random(42);
-      const masks = [
-        0,
-        WasdBits.w,
-        WasdBits.a,
-        WasdBits.s,
-        WasdBits.d,
-        WasdBits.w | WasdBits.d,
-        WasdBits.w | WasdBits.a,
-        WasdBits.s | WasdBits.d,
-        WasdBits.s | WasdBits.a,
-        WasdBits.a | WasdBits.d,
-      ];
-      for (var step = 0; step < 2000; step++) {
-        if (rng.nextDouble() < 0.25) {
-          final nextMask = masks[rng.nextInt(masks.length)];
-          game.movement.syncHeldMask(
-            nextMask,
-            movementLocked: !game.combat.canWalkNormally,
-          );
-        }
-        if (rng.nextDouble() < 0.04) {
-          game.combat.requestAttack(AttackKind.light);
-        }
-        final dt = 0.008 + rng.nextDouble() * 0.025;
-        game.update(dt);
-
-        if (game.combat.canWalkNormally) {
-          // With Always Run ON in Drift mode, normal locomotion must NEVER enter WALK!
-          expect(
-            game.movement.state,
-            isNot(MovementState.walking),
-            reason: 'Dropped to WALK on step $step while Always Run was ON',
-          );
-          if (game.movement.heldDirection != null &&
-              !game.movement.isMovementDashing) {
-            expect(game.movement.state, MovementState.running);
-          }
-        }
-      }
-
-      // Turning Always Run OFF must still drop coasting sprints to WALK normally
-      game.toggleAlwaysRun();
-      expect(game.config.hero.alwaysRun, isFalse);
-      game.movement.syncHeldMask(WasdBits.d, movementLocked: false);
-      for (var i = 0; i < 10; i++) {
-        game.update(0.02);
-      }
-      expect(game.movement.state, MovementState.walking);
-    });
   });
 
   group('Energy System & UIOP Character Abilities', () {
@@ -2938,7 +2628,7 @@ void main() {
       return game;
     }
 
-    test('Energy starts at 100, regenerates +1/s, restores +5 on kill, and blocks unaffordable casts', () {
+    test('Energy starts at 100, regenerates +1.5/s, restores +5 on kill, and blocks unaffordable casts', () {
       final game = buildAbilityTestGame();
       expect(game.hero.maxEnergy, 100.0);
       expect(game.hero.energy, 100.0);
@@ -2947,15 +2637,15 @@ void main() {
       expect(game.useFireShield(), isTrue);
       expect(game.hero.energy, closeTo(80.0, 1e-6));
 
-      // Passive regen: 3 seconds -> +3 energy
+      // Passive regen: 3 seconds -> +4.5 energy -> 84.5
       for (var i = 0; i < 60; i++) {
         game.hero.stepHero(0.05, heldWasd: null);
       }
-      expect(game.hero.energy, closeTo(83.0, 1e-3));
+      expect(game.hero.energy, closeTo(84.5, 1e-3));
 
-      // Restore 5 energy on kill -> 88
+      // Restore 5 energy on kill -> 89.5
       game.hero.restoreEnergy(game.config.abilities.energyOnKill);
-      expect(game.hero.energy, closeTo(88.0, 1e-3));
+      expect(game.hero.energy, closeTo(89.5, 1e-3));
 
       // Clamped at 100 max energy
       game.hero.restoreEnergy(50.0);
@@ -3281,7 +2971,7 @@ void main() {
       final reparsed = GameConfig.fromYamlString(original.toYamlString());
 
       expect(reparsed.abilities.maxEnergy, 100.0);
-      expect(reparsed.abilities.energyRegenPerSecond, 1.0);
+      expect(reparsed.abilities.energyRegenPerSecond, 1.5);
       expect(reparsed.abilities.energyOnKill, 5.0);
       expect(reparsed.abilities.fireShield.energyCost, 20.0);
       expect(reparsed.abilities.fireShield.damagePerSecond, 30.0);
@@ -3353,7 +3043,7 @@ void main() {
       );
       final game = buildAbilityTestGame(config: cfg);
 
-      // Outside circle: hero regenerates 1 energy/sec
+      // Outside circle: hero regenerates 1.5 energy/sec (10.0 -> 11.5)
       game.hero.position.setValues(200, 200);
       game.hero.energy = 10.0;
       expect(circle.containsPosition(game.hero.position), isFalse);
@@ -3367,9 +3057,9 @@ void main() {
                   : null,
         );
       }
-      expect(game.hero.energy, closeTo(11.0, 1e-3));
+      expect(game.hero.energy, closeTo(11.5, 1e-3));
 
-      // Inside circle: hero regenerates 50 energy/sec (1.0s -> +50 energy -> 61.0)
+      // Inside circle: hero regenerates 50 energy/sec (1.0s -> +50 energy -> 61.5)
       game.hero.position.setValues(560, 560);
       expect(circle.containsPosition(game.hero.position), isTrue);
       circle.isHeroInside = true;
@@ -3384,7 +3074,7 @@ void main() {
                   : null,
         );
       }
-      expect(game.hero.energy, closeTo(61.0, 1e-3));
+      expect(game.hero.energy, closeTo(61.5, 1e-3));
 
       // Verify clean canvas rendering both active & idle
       final recorder = ui.PictureRecorder();
@@ -3807,253 +3497,59 @@ void main() {
     });
   });
 
-  group('Quake 3 Roller-Blade Movement (Space) & Race Track Room', () {
-    test('Shrinking <45° Sweet Spot: D reaches 495 px/s, narrows 40°->~10° at 1000 px/s, outer edge beats rapid spam, overshoot holds speed constant, and diagonal NE (W+D) accelerates with W / W+D / D', () {
-      final cfg = GameConfig.defaults();
-      final skate = QuakeSkateController(config: cfg);
-      skate.reset(facingAngleRadians: Direction8.east.angleRadians);
-      final expectedBase = cfg.hero.runSpeed * 1.5; // 495 px/s
-
-      // 1. Hold D straight for 2s -> accelerates up to 1.5x run speed (495) and stays in CRUISE (deadZone)
-      for (var i = 0; i < 100; i++) {
-        skate.update(0.02, heldMask: WasdBits.d);
-      }
-      expect(skate.currentSpeed, closeTo(expectedBase, 2.0));
-      expect(skate.currentZone, SkateZone.deadZone);
-      expect(skate.cameraOffsetRadians.abs(), closeTo(0.0, 1e-4));
-
-      // At base speed (495 px/s), sweet spot spans 0° -> 40° (< 45°)
-      expect(skate.currentMinAngleDegrees, closeTo(0.0, 1e-6));
-      expect(skate.currentSweetSpotOuterDegrees, closeTo(40.0, 0.2));
-
-      // 2. At 1000 px/s, sweet spot shrinks from 40° down to ~10° (40 * (495/1000)^2 ≈ 9.8°),
-      //    and at 1500 px/s it narrows even further toward 0°!
-      skate.seedFromVelocity(
-        Vector2(1000.0, 0.0),
-        fallbackHeading: Direction8.east.angleRadians,
+  group('Race Track Room & Off-Track Green Grass Friction', () {
+    test('Off-track green grass friction slows excess speed when enabled and has zero drag when disabled', () {
+      final cfg = GameConfig.defaults().copyWith(
+        movement: GameConfig.defaults().movement.copyWith(
+          turnBoostPercentPer45Deg: 18.0,
+          offTrackFrictionEnabled: true,
+        ),
       );
-      final outerAt1000 = skate.currentSweetSpotOuterDegrees;
-      expect(outerAt1000, closeTo(9.8, 0.4));
+      final move = HeroMovementController(config: cfg);
 
-      skate.seedFromVelocity(
-        Vector2(1500.0, 0.0),
-        fallbackHeading: Direction8.east.angleRadians,
-      );
-      expect(skate.currentSweetSpotOuterDegrees, lessThan(5.0));
-
-      // 3. Skill ramp: rapid shallow D+W <-> D+S spamming gives tiny gain, while
-      //    sweeping near the outer edge of the sweet spot gives MUCH faster acceleration!
-      final spamSkate = QuakeSkateController(config: cfg)
-        ..seedFromVelocity(
-          Vector2(expectedBase, 0.0),
-          fallbackHeading: Direction8.east.angleRadians,
-        );
-      for (var i = 0; i < 40; i++) {
-        // Rapid 1-frame alternation keeps needle very close to 0°
-        final mask = i.isEven
-            ? (WasdBits.w | WasdBits.d)
-            : (WasdBits.s | WasdBits.d);
-        spamSkate.update(0.02, heldMask: mask);
-      }
-      final spamGain = spamSkate.currentSpeed - expectedBase;
-      expect(spamGain, greaterThan(0.0)); // still accelerates slightly!
-
-      final edgeSkate = QuakeSkateController(config: cfg)
-        ..seedFromVelocity(
-          Vector2(expectedBase, 0.0),
-          fallbackHeading: Direction8.east.angleRadians,
-        );
-      // Hold W+D for 0.30s -> needle climbs near the 40° outer peak edge, then alternate S+D
-      for (var i = 0; i < 40; i++) {
-        final mask = (i < 16)
-            ? (WasdBits.w | WasdBits.d)
-            : (WasdBits.s | WasdBits.d);
-        edgeSkate.update(0.02, heldMask: mask);
-      }
-      final edgeGain = edgeSkate.currentSpeed - expectedBase;
-      expect(edgeGain, greaterThan(spamGain * 8.0));
-
-      // 4. Overshooting past the sweet spot (angle > outerEdge) gives 0 accel AND 0 slowdown (speed stays constant!)
-      final overSkate = QuakeSkateController(config: cfg)
-        ..seedFromVelocity(
-          Vector2(1000.0, 0.0),
-          fallbackHeading: Direction8.east.angleRadians,
-        );
-      // Sweep needle past ~10° outer edge with W+D (target 45°), then confirm overTurn keeps speed exact
+      // Build speed > 550 px/s on asphalt
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
       for (var i = 0; i < 15; i++) {
-        overSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
+        move.update(0.02, movementLocked: false);
       }
-      expect(overSkate.currentZone, SkateZone.overTurn);
-      expect(overSkate.currentAccelEfficiency, closeTo(0.0, 1e-6));
-      final speedAtOvershoot = overSkate.currentSpeed;
-      for (var i = 0; i < 10; i++) {
-        overSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
-        expect(overSkate.currentZone, SkateZone.overTurn);
-        expect(overSkate.currentSpeed, closeTo(speedAtOvershoot, 1e-3));
-      }
-
-      // 5. Diagonal North-East (W+D) acceleration by alternating W, W+D, and D!
-      //    Net direction stays North-East (vx > 0, vy < 0) while speed climbs well past 495 px/s!
-      final neSkate = QuakeSkateController(config: cfg);
-      neSkate.reset(facingAngleRadians: Direction8.northEast.angleRadians);
-      // Launch NE to base speed with W+D
-      for (var i = 0; i < 60; i++) {
-        neSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
-      }
-      expect(neSkate.currentSpeed, closeTo(expectedBase, 2.0));
-
-      // Alternate W -> W+D -> D -> W+D symmetrically around NE!
-      for (var cycle = 0; cycle < 3; cycle++) {
+      for (var cycle = 0; cycle < 4; cycle++) {
+        move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
         for (var i = 0; i < 12; i++) {
-          neSkate.update(0.02, heldMask: WasdBits.w);
+          move.update(0.02, movementLocked: false);
         }
-        for (var i = 0; i < 10; i++) {
-          neSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
-        }
+        move.syncHeldMask(WasdBits.w | WasdBits.a, movementLocked: false);
         for (var i = 0; i < 12; i++) {
-          neSkate.update(0.02, heldMask: WasdBits.d);
-        }
-        for (var i = 0; i < 10; i++) {
-          neSkate.update(0.02, heldMask: WasdBits.w | WasdBits.d);
+          move.update(0.02, movementLocked: false);
         }
       }
-      expect(neSkate.currentSpeed, greaterThan(expectedBase + 180.0));
-      expect(neSkate.velocity.x, greaterThan(0.0));
-      expect(neSkate.velocity.y, lessThan(0.0));
-      // Overall heading stays close to North-East (-45°)!
-      final neHeadingDiffDeg =
-          normalizeAngleRadians(
-            neSkate.headingAngleRadians - Direction8.northEast.angleRadians,
-          ).abs() *
-          (180.0 / math.pi);
-      expect(neHeadingDiffDeg, lessThan(18.0));
+      expect(move.currentSpeed, greaterThan(550.0));
 
-      // 6. Going South + pressing A turns screen-LEFT (West, vx < 0), pressing D turns screen-RIGHT (East, vx > 0), and W brakes!
-      final southSkate = QuakeSkateController(config: cfg)
-        ..seedFromVelocity(
-          Vector2(0.0, 600.0), // Moving straight South (+Y)
-          fallbackHeading: Direction8.south.angleRadians,
-        );
-      for (var i = 0; i < 15; i++) {
-        southSkate.update(0.02, heldMask: WasdBits.a);
+      // Moving off-track onto green grass with friction enabled bleeds speed below runSpeed!
+      move.syncHeldMask(WasdBits.w, movementLocked: false);
+      for (var i = 0; i < 35; i++) {
+        move.update(0.02, movementLocked: false, isOffTrack: true);
       }
-      expect(southSkate.velocity.x, lessThan(-20.0)); // Turned West (screen-left)!
+      expect(move.currentSpeed, lessThan(cfg.hero.runSpeed * 0.85));
 
-      final southRight = QuakeSkateController(config: cfg)
-        ..seedFromVelocity(
-          Vector2(0.0, 600.0), // Moving straight South (+Y)
-          fallbackHeading: Direction8.south.angleRadians,
-        );
-      for (var i = 0; i < 15; i++) {
-        southRight.update(0.02, heldMask: WasdBits.d);
-      }
-      expect(southRight.velocity.x, greaterThan(20.0)); // Turned East (screen-right)!
-
-      // Pressing opposite direction (W while going South, or S while going North) brakes sharply!
-      southSkate.seedFromVelocity(
-        Vector2(0.0, 900.0),
-        fallbackHeading: Direction8.south.angleRadians,
-      );
-      for (var i = 0; i < 15; i++) {
-        southSkate.update(0.02, heldMask: WasdBits.w);
-      }
-      expect(southSkate.currentZone, SkateZone.braking);
-      expect(southSkate.currentSpeed, lessThan(650.0));
-
-      skate.seedFromVelocity(
-        Vector2(0.0, -900.0),
-        fallbackHeading: Direction8.north.angleRadians,
-      );
-      for (var i = 0; i < 15; i++) {
-        skate.update(0.02, heldMask: WasdBits.s);
-      }
-      expect(skate.currentZone, SkateZone.braking);
-      expect(skate.currentSpeed, lessThan(650.0));
-
-      // 7. Going off-track on rough grass/gravel bleeds excess speed smoothly when enabled
-      skate.velocity.setValues(0.0, -1000.0);
-      for (var i = 0; i < 30; i++) {
-        skate.update(0.02, heldMask: WasdBits.w, isOffTrack: true);
-      }
-      expect(skate.currentSpeed, lessThan(500.0));
-
-      // 8. When offTrackFrictionEnabled is false, green grass causes NO slowdown
+      // Disabling green grass friction allows weaving & full speed off-track!
       final noGrassCfg = cfg.copyWith(
-        quakeSkate: cfg.quakeSkate.copyWith(offTrackFrictionEnabled: false),
+        movement: cfg.movement.copyWith(offTrackFrictionEnabled: false),
       );
       final reparsedNoGrass = GameConfig.fromYamlString(noGrassCfg.toYamlString());
-      expect(reparsedNoGrass.quakeSkate.offTrackFrictionEnabled, isFalse);
+      expect(reparsedNoGrass.movement.offTrackFrictionEnabled, isFalse);
 
-      skate.updateConfig(noGrassCfg);
-      skate.velocity.setValues(0.0, -1000.0);
-      for (var i = 0; i < 30; i++) {
-        skate.update(0.02, heldMask: WasdBits.w, isOffTrack: true);
+      move.updateConfig(noGrassCfg);
+      for (var cycle = 0; cycle < 3; cycle++) {
+        move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+        for (var i = 0; i < 12; i++) {
+          move.update(0.02, movementLocked: false, isOffTrack: true);
+        }
+        move.syncHeldMask(WasdBits.w | WasdBits.a, movementLocked: false);
+        for (var i = 0; i < 12; i++) {
+          move.update(0.02, movementLocked: false, isOffTrack: true);
+        }
       }
-      expect(skate.currentSpeed, closeTo(1000.0, 1.0));
-    });
-
-    test('Space key toggles Roller-Blade mode preserving momentum and allows attacking while gliding', () {
-      final cfg = GameConfig.defaults();
-      final game = CombatPrototypeGame(
-        initialConfig: cfg,
-        initialYamlSource: cfg.toYamlString(),
-      );
-      final sprites = SpriteBank(Images());
-      final arena = RoomArena(
-        roomType: RoomType.training,
-        arenaWidth: 2400,
-        arenaHeight: 1600,
-        sprites: sprites,
-        obstacles: const [],
-        visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
-      );
-      game.sprites = sprites;
-      game.combat = HeroCombatController(config: cfg);
-      game.movement = HeroMovementController(config: cfg);
-      game.hero = HeroComponent(
-        startPos: Vector2(500, 500),
-        sprites: sprites,
-        combat: game.combat,
-        movement: game.movement,
-        configGetter: () => game.config,
-        arenaGetter: () => arena,
-        targetsGetter: () => const [],
-        onHeroDied: () {},
-      );
-      game.isReady = true;
-
-      // Walk East in normal movement mode, then press Space -> preserves East velocity!
-      game.movement.syncHeldMask(WasdBits.d, movementLocked: false);
-      game.hero.stepHero(0.05, heldWasd: Direction8.east, heldWasdMask: WasdBits.d);
-      expect(game.hero.quakeSkateMode, isFalse);
-
-      const spaceDown = KeyDownEvent(
-        physicalKey: PhysicalKeyboardKey.space,
-        logicalKey: LogicalKeyboardKey.space,
-        timeStamp: Duration(milliseconds: 100),
-      );
-      game.onKeyEvent(spaceDown, {
-        LogicalKeyboardKey.keyD,
-        LogicalKeyboardKey.space,
-      });
-      expect(game.hero.quakeSkateMode, isTrue);
-      expect(game.hero.quakeSkate.currentSpeed, closeTo(cfg.hero.walkSpeed, 5.0));
-
-      // Accelerate while skating (holding D along East heading), then trigger melee attack -> keeps gliding!
-      for (var i = 0; i < 30; i++) {
-        game.hero.stepHero(0.02, heldWasd: Direction8.east, heldWasdMask: WasdBits.d);
-      }
-      final xBeforeAttack = game.hero.position.x;
-      game.combat.requestAttack(AttackKind.light);
-      expect(game.combat.isAttacking, isTrue);
-      for (var i = 0; i < 10; i++) {
-        game.hero.stepHero(0.02, heldWasd: Direction8.east, heldWasdMask: WasdBits.d);
-      }
-      expect(game.hero.position.x, greaterThan(xBeforeAttack + 80.0));
-
-      // Second Space press turns Roller-Blade mode OFF cleanly
-      game.onKeyEvent(spaceDown, {LogicalKeyboardKey.space});
-      expect(game.hero.quakeSkateMode, isFalse);
+      expect(move.currentSpeed, greaterThan(cfg.hero.runSpeed * 1.4));
     });
 
     test('RaceTrackComponent builds a non-circular closed circuit, detects on/off-track accurately, and renders cleanly', () {
@@ -4116,25 +3612,31 @@ void main() {
       vTrack.render(vCanvas);
       vRec.endRecording().dispose();
 
-      // YAML round-trip preserves quakeSkate and raceTrack values
+      // YAML round-trip preserves movement and raceTrack values
       final reparsed = GameConfig.fromYamlString(cfg.toYamlString());
-      expect(reparsed.quakeSkate.baseSpeedRunMultiplier, 1.5);
-      expect(reparsed.quakeSkate.strafeAcceleration, closeTo(1.15, 1e-6));
-      expect(reparsed.quakeSkate.maxSweetSpotDegrees, closeTo(40.0, 1e-6));
-      expect(reparsed.quakeSkate.sweetSpotShrinkPower, closeTo(2.0, 1e-6));
-      expect(reparsed.quakeSkate.sweetSpotRampExponent, closeTo(2.0, 1e-6));
-      expect(reparsed.quakeSkate.waCameraTurnRateDegreesPerSecond, 115.0);
-      expect(reparsed.quakeSkate.adCameraTurnRateDegreesPerSecond, 195.0);
-      expect(reparsed.quakeSkate.wCameraRecenterRateDegreesPerSecond, 95.0);
-      expect(reparsed.quakeSkate.baseTurnRateDegreesPerSecond, 155.0);
-      expect(reparsed.raceTrack.layout, RaceTrackLayout.vertical20k);
+      expect(reparsed.movement.baseAcceleration, closeTo(10000.0, 1e-6));
+      expect(reparsed.movement.turnBoostPercentPer45Deg, closeTo(9.97, 1e-6));
+      expect(reparsed.movement.boostFromBaseSpeed, isTrue);
+      expect(reparsed.movement.turnBoostDiminishPower, closeTo(1.002, 1e-6));
+      expect(reparsed.movement.turnCommitFullDegrees, closeTo(35.0, 1e-6));
+      expect(reparsed.movement.turnCommitRampExponent, closeTo(1.8, 1e-6));
+      expect(reparsed.movement.maxSpeedRunMultiplier, closeTo(20.0, 1e-6));
+      expect(reparsed.movement.straightExcessDecayPerSecond, closeTo(22.0, 1e-6));
+      expect(reparsed.movement.baseTurnRateDegreesPerSecond, closeTo(540.0, 1e-6));
+      expect(reparsed.movement.highSpeedTurnPenaltyScale, closeTo(1.497, 1e-6));
+      expect(reparsed.movement.highSpeedTurnPenaltyPower, closeTo(1.498, 1e-6));
+      expect(reparsed.movement.minTurnRateDegreesPerSecond, closeTo(0.0, 1e-6));
+      expect(reparsed.movement.oppositeBrakeDeceleration, closeTo(2600.0, 1e-6));
+      expect(reparsed.movement.noInputStopDeceleration, closeTo(2200.0, 1e-6));
+      expect(reparsed.movement.offTrackFrictionEnabled, isFalse);
+      expect(reparsed.raceTrack.layout, RaceTrackLayout.circuit);
       expect(reparsed.raceTrack.verticalTrackLength, 20000.0);
       expect(reparsed.raceTrack.width, 4200.0);
       expect(reparsed.raceTrack.height, 2800.0);
-      expect(reparsed.raceTrack.trackHalfWidth, 135.0);
+      expect(reparsed.raceTrack.trackHalfWidth, 140.0);
     });
 
-    testWidgets('Race Track HUD shows speedometer, Space skate pill, and Configure Mechanics button cleanly without overflow', (
+    testWidgets('Race Track HUD shows speedometer, turn rate, state, and Configure Mechanics button cleanly without overflow', (
       tester,
     ) async {
       final cfg = GameConfig.defaults();
@@ -4165,7 +3667,6 @@ void main() {
         onHeroDied: () {},
       );
       game.currentRoom = RoomType.raceTrack;
-      game.hero.setQuakeSkateMode(true, showPopup: false);
       game.isReady = true;
       game.hudNotifier.value = HudSnapshot(
         room: RoomType.raceTrack,
@@ -4188,14 +3689,11 @@ void main() {
         kineticArmorDurationRemaining: 0,
         kineticArmorDamageReductionPercent: 0,
         overchargeDurationRemaining: 0,
-        movementMode: cfg.hero.movementMode,
-        alwaysRun: false,
-        movementState: MovementState.idle,
-        quakeSkateMode: true,
-        skateZone: SkateZone.sweetSpot,
+        movementState: MovementState.boosting,
         currentSpeedPxPerSec: 660,
         peakSpeedPxPerSec: 990,
         speedRunMultiplier: 2.0,
+        currentTurnRateDegPerSec: 138,
         isOnRaceTrack: true,
         raceTrackLayout: RaceTrackLayout.vertical20k,
         cameraZoom: 1.0,
@@ -4253,11 +3751,11 @@ void main() {
         expect(find.text('RACE TRACK'), findsOneWidget);
         expect(find.text('660 px/s'), findsOneWidget);
         expect(find.text('2.00x'), findsOneWidget);
-        expect(find.text('SWEET SPOT!'), findsOneWidget);
+        expect(find.text('138°/s'), findsOneWidget);
+        expect(find.text('BOOST'), findsWidgets);
         expect(find.text('ASPHALT'), findsOneWidget);
         expect(find.text('20k ↑'), findsOneWidget);
         expect(find.text('Circuit'), findsOneWidget);
-        expect(find.text('[SPACE] SKATE: ON'), findsOneWidget);
         expect(find.text('Configure Mechanics'), findsOneWidget);
       }
 

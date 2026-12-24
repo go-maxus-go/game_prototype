@@ -4,62 +4,59 @@
 
 hero:
   maxHp: 250.0
-  walkSpeed: 190.0
   runSpeed: 330.0
   dashDistance: 165.0
   dashDuration: 0.20
-  doubleTapWindowSeconds: 0.30
-  chordGraceSeconds: 0.11
-  # Movement control mode: instant8Way | smoothTurn | tankSteer | momentumDrift
-  movementMode: instant8Way
-  # Toggle Always Run live in-game with hotkey R
-  alwaysRun: false
-  # Allow moving at walkSpeed while executing attacks and combos
+  # Allow moving at regular runSpeed while executing attacks and combos
   walkDuringAttacks: false
+  # Preserve high traversal speed (above runSpeed) while attacking (drive-by slashes)
+  keepMomentumDuringAttacks: true
   # Allow dash/lunge attacks when pressing movement + attack (e.g. W + J)
-  allowDashAttacks: true
-  turnTimePer45Seconds: 0.20
-  driftResponsiveness: 6.5
+  allowDashAttacks: false
   hitboxRadius: 20.0
   invulnerabilitySeconds: 0.35
 
-quakeSkate:
-  # Toggle Roller-Blade / Quake 3 Virtual Camera movement live with Space key
-  baseSpeedRunMultiplier: 1.5
-  baseAcceleration: 5.5
-  # Peak uncapped acceleration right at the outer edge of the green Sweet Spot
-  strafeAcceleration: 1.15
-  # Sweet spot spans 0° -> maxSweetSpotDegrees at base speed (495 px/s) and shrinks toward 0° as speed grows
-  maxSweetSpotDegrees: 40.0
-  # Shrink exponent: outerEdge = maxSweetSpotDegrees * (baseSpeed / speed)^sweetSpotShrinkPower
-  # At 2.0: 40° at 495 px/s -> ~10° at 1000 px/s -> ~4.4° at 1500 px/s!
-  sweetSpotShrinkPower: 2.0
-  # Skill curve inside sweet spot: efficiency = (angle / outerEdge)^sweetSpotRampExponent
-  # Low near 0° (fast spamming), maximum right at the outer edge!
-  sweetSpotRampExponent: 2.0
-  # Virtual Camera needle rotation speeds:
-  waCameraTurnRateDegreesPerSecond: 115.0
-  adCameraTurnRateDegreesPerSecond: 195.0
-  wCameraRecenterRateDegreesPerSecond: 95.0
-  maxCameraOffsetDegrees: 90.0
-  # Actual velocity turn rate at base speed (scales down inversely with speed: harder to turn fast!)
-  baseTurnRateDegreesPerSecond: 155.0
-  # Gentle coasting friction when no WASD key is held (0 drag while skating -> uncapped speed!)
-  coastFrictionPerSecond: 0.45
-  # Braking deceleration when pressing opposite direction (> 135°)
-  brakeDeceleration: 950.0
+movement:
+  # Acceleration from standstill up to regular runSpeed (px/s^2)
+  baseAcceleration: 10000.0
+  # Speed boost (+X%) per 45 degrees of direction rotation at base runSpeed
+  turnBoostPercentPer45Deg: 9.97
+  # If true, calculates +X% turn boost from regular base runSpeed instead of current speed
+  boostFromBaseSpeed: true
+  # Diminishing boost power as speed grows: effectiveX = X * (runSpeed / speed)^power
+  turnBoostDiminishPower: 1.002
+  # Anti-spam committed turn arc: continuous same-direction degrees needed for 100% turn boost (0 = off)
+  turnCommitFullDegrees: 35.0
+  # Steepness of anti-spam ramp: (turnedInOneDirection / turnCommitFullDegrees)^exponent
+  turnCommitRampExponent: 1.8
+  # Maximum speed cap as a multiple of runSpeed (extreme values up to 25x allowed)
+  maxSpeedRunMultiplier: 20.0
+  # Speed decay per second (px/s^2) above runSpeed when holding one straight direction without turning
+  straightExcessDecayPerSecond: 22.0
+  # Rotation speed at regular runSpeed (0 to 720 deg/s — agile in close fights!)
+  baseTurnRateDegreesPerSecond: 540.0
+  # How quickly rotation speed decreases relative to excess hero speed (0 = never slows, 1 = standard, >1 = steeper drop)
+  highSpeedTurnPenaltyScale: 1.497
+  # Curve exponent for high-speed rotation slowdown
+  highSpeedTurnPenaltyPower: 1.498
+  # Minimum rotation speed floor at extreme speed (0 to 720 deg/s)
+  minTurnRateDegreesPerSecond: 0.0
+  # Rapid braking deceleration when pressing opposite direction (135-180 deg rear cone)
+  oppositeBrakeDeceleration: 2600.0
+  # Quick stopping deceleration when no direction key is held
+  noInputStopDeceleration: 2200.0
   # Rough grass/gravel drag when off-track in Race Track room
-  offTrackFrictionEnabled: true
+  offTrackFrictionEnabled: false
   offTrackDragPerSecond: 2.8
   offTrackMaxSpeedRunMultiplier: 0.65
 
 raceTrack:
   # Track layout: vertical20k (20,000px vertical W + A/D straight) | circuit (technical loop)
-  layout: vertical20k
+  layout: circuit
   width: 4200.0
   height: 2800.0
   verticalTrackLength: 20000.0
-  trackHalfWidth: 135.0
+  trackHalfWidth: 140.0
 
 combo:
   # Multiplicative speed increase per combo hit:
@@ -69,11 +66,10 @@ combo:
   # If true, predefined weapon combos (e.g. JJL, LKJJJ) can be entered early and auto-chained on hit.
   allowEarlyComboBuffer: true
   # If true, skips the Return animation window after Hit when chaining a combo.
-  # Default false: plays the full attack animation (including Return) before starting the next combo hit.
-  skipReturnOnCombo: false
+  skipReturnOnCombo: true
   # For invalid/early presses outside a predefined combo:
   # If true, cancels current attack and restarts from frame 0; if false, ignores input and drops combo.
-  cancelHitOnEarlyPress: true
+  cancelHitOnEarlyPress: false
 
 weapons:
   sword:
@@ -274,7 +270,7 @@ battleRoom:
 
 abilities:
   maxEnergy: 100.0
-  energyRegenPerSecond: 1.0
+  energyRegenPerSecond: 1.5
   energyOnKill: 5.0
   fireShield:
     energyCost: 20.0

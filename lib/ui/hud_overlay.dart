@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../combat/combat_controller.dart';
 import '../combat/movement_controller.dart';
-import '../combat/quake_skate_controller.dart';
 import '../config/game_config.dart';
 import '../game/combat_game.dart';
 import '../game/components/ability_components.dart';
@@ -964,13 +963,18 @@ class GameHudOverlay extends StatelessWidget {
               spdColor,
             ),
             _statChip(
-              'ZONE',
-              snap.skateZone.label,
-              switch (snap.skateZone) {
-                SkateZone.sweetSpot => const Color(0xFF4ADE80),
-                SkateZone.overTurn => const Color(0xFFFB923C),
-                SkateZone.braking => const Color(0xFFF87171),
-                SkateZone.deadZone || SkateZone.idle => const Color(0xFF94A3B8),
+              'TURN RATE',
+              '${snap.currentTurnRateDegPerSec.round()}°/s',
+              const Color(0xFF93C5FD),
+            ),
+            _statChip(
+              'STATE',
+              snap.movementState.label,
+              switch (snap.movementState) {
+                MovementState.boosting => const Color(0xFF4ADE80),
+                MovementState.braking => const Color(0xFFF87171),
+                MovementState.moving => const Color(0xFF67E8F9),
+                MovementState.idle => const Color(0xFF94A3B8),
               },
             ),
             InkWell(
@@ -993,12 +997,12 @@ class GameHudOverlay extends StatelessWidget {
               'SURFACE',
               snap.isOnRaceTrack
                   ? 'ASPHALT'
-                  : (game.config.quakeSkate.offTrackFrictionEnabled
+                  : (game.config.movement.offTrackFrictionEnabled
                         ? 'GRASS (SLOW)'
                         : 'GRASS (NO DRAG)'),
               snap.isOnRaceTrack
                   ? const Color(0xFF4ADE80)
-                  : (game.config.quakeSkate.offTrackFrictionEnabled
+                  : (game.config.movement.offTrackFrictionEnabled
                         ? const Color(0xFFFB923C)
                         : const Color(0xFF67E8F9)),
             ),
@@ -1064,14 +1068,12 @@ class GameHudOverlay extends StatelessWidget {
                     : '${((1.0 - snap.dummyRegenProgress) * game.config.trainingRoom.dummyRegenDelaySeconds).toStringAsFixed(1)}s',
                 const Color(0xFF38BDF8),
               ),
-              if (snap.quakeSkateMode) ...[
-                const SizedBox(width: 14),
-                _statChip(
-                  'SKATE SPEED',
-                  '${snap.currentSpeedPxPerSec.round()} (${snap.speedRunMultiplier.toStringAsFixed(2)}x)',
-                  const Color(0xFF34D399),
-                ),
-              ],
+              const SizedBox(width: 14),
+              _statChip(
+                'SPEED',
+                '${snap.currentSpeedPxPerSec.round()} (${snap.speedRunMultiplier.toStringAsFixed(2)}x)',
+                const Color(0xFF34D399),
+              ),
             ],
           ),
         ),
@@ -1284,9 +1286,9 @@ class GameHudOverlay extends StatelessWidget {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0xFF334155)),
             ),
-            child: Text(
-              _controlsHintText(snap.movementMode),
-              style: const TextStyle(
+            child: const Text(
+              'WASD: Move/Carve • J/K/L: Attack • UIOP: Skills • 1/2/3: Weapon',
+              style: TextStyle(
                 color: Color(0xFFCBD5E1),
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
@@ -1294,8 +1296,6 @@ class GameHudOverlay extends StatelessWidget {
             ),
           ),
         ),
-        _buildQuakeSkateToggle(snap),
-        _buildAlwaysRunToggle(snap),
         _buildZoomControl(snap),
         if (snap.room == RoomType.training || snap.room == RoomType.raceTrack)
           ElevatedButton.icon(
@@ -1322,168 +1322,20 @@ class GameHudOverlay extends StatelessWidget {
     );
   }
 
-  Widget _buildQuakeSkateToggle(HudSnapshot snap) {
-    final active = snap.quakeSkateMode;
-    return Tooltip(
-      message: 'Toggle Quake 3 / Roller-Blade Movement (Hotkey: Space)',
-      child: InkWell(
-        canRequestFocus: false,
-        borderRadius: BorderRadius.circular(10),
-        onTap: () {
-          game.toggleQuakeSkateMode();
-          onRestoreGameFocus();
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(
-            color: active ? const Color(0x3310B981) : const Color(0xCC11131A),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: active ? const Color(0xFF34D399) : const Color(0xFF334155),
-              width: active ? 1.4 : 1.0,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.roller_skating,
-                size: 14,
-                color: active
-                    ? const Color(0xFF34D399)
-                    : const Color(0xFF94A3B8),
-              ),
-              const SizedBox(width: 5),
-              Text(
-                active ? '[SPACE] SKATE: ON' : '[SPACE] SKATE: OFF',
-                style: TextStyle(
-                  color: active
-                      ? const Color(0xFF6EE7B7)
-                      : const Color(0xFFCBD5E1),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAlwaysRunToggle(HudSnapshot snap) {
-    final active = snap.alwaysRun;
-    return Tooltip(
-      message: 'Toggle Always Run (Hotkey: R)',
-      child: InkWell(
-        canRequestFocus: false,
-        borderRadius: BorderRadius.circular(10),
-        onTap: () {
-          game.toggleAlwaysRun();
-          onRestoreGameFocus();
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(
-            color: active ? const Color(0x3306B6D4) : const Color(0xCC11131A),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: active ? const Color(0xFF22D3EE) : const Color(0xFF334155),
-              width: active ? 1.4 : 1.0,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                active ? Icons.directions_run : Icons.directions_walk,
-                size: 14,
-                color: active
-                    ? const Color(0xFF67E8F9)
-                    : const Color(0xFF94A3B8),
-              ),
-              const SizedBox(width: 5),
-              Text(
-                active ? '[R] RUN: ON' : '[R] RUN: OFF',
-                style: TextStyle(
-                  color: active
-                      ? const Color(0xFF67E8F9)
-                      : const Color(0xFFCBD5E1),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _controlsHintText(HeroMovementMode mode) {
-    switch (mode) {
-      case HeroMovementMode.instant8Way:
-        return 'WASD: Move • Space: Skate • J/K/L: Atk • UIOP: Skills';
-      case HeroMovementMode.smoothTurn:
-        return 'WASD: Steer • Space: Skate • J/K/L: Atk • UIOP: Skills';
-      case HeroMovementMode.tankSteer:
-        return 'W/S: Move • A/D: Turn • Space: Skate • UIOP: Skills';
-      case HeroMovementMode.momentumDrift:
-        return 'WASD: Drift • Space: Skate • J/K/L: Atk • UIOP: Skills';
-    }
-  }
-
-  Widget _buildMovementModeBadge(HeroMovementMode mode) {
-    final (String shortLabel, Color fg, Color bg) = switch (mode) {
-      HeroMovementMode.instant8Way => (
-        '8-WAY',
-        const Color(0xFF94A3B8),
-        const Color(0xFF1E293B),
-      ),
-      HeroMovementMode.smoothTurn => (
-        'SMOOTH ARROW',
-        const Color(0xFF67E8F9),
-        const Color(0x330891B2),
-      ),
-      HeroMovementMode.tankSteer => (
-        'TANK STEER',
-        const Color(0xFFFDE047),
-        const Color(0x33CA8A04),
-      ),
-      HeroMovementMode.momentumDrift => (
-        'DRIFT',
-        const Color(0xFFC084FC),
-        const Color(0x339333EA),
-      ),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: fg.withValues(alpha: 0.65)),
-      ),
-      child: Text(
-        shortLabel,
-        style: TextStyle(color: fg, fontSize: 9.5, fontWeight: FontWeight.w800),
-      ),
-    );
-  }
-
   Widget _buildMovementBadge(MovementState state) {
     final (Color fg, Color bg) = switch (state) {
       MovementState.idle => (const Color(0xFF94A3B8), const Color(0xFF1E293B)),
-      MovementState.walking => (
-        const Color(0xFFCBD5E1),
-        const Color(0xFF1E293B),
-      ),
-      MovementState.dashing => (
-        const Color(0xFF93C5FD),
-        const Color(0x333B82F6),
-      ),
-      MovementState.running => (
+      MovementState.moving => (
         const Color(0xFF67E8F9),
         const Color(0x3306B6D4),
+      ),
+      MovementState.boosting => (
+        const Color(0xFF4ADE80),
+        const Color(0x3310B981),
+      ),
+      MovementState.braking => (
+        const Color(0xFFF87171),
+        const Color(0x33EF4444),
       ),
     };
     return Container(
@@ -1491,12 +1343,12 @@ class GameHudOverlay extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(4),
-        border: state == MovementState.dashing || state == MovementState.running
+        border: state != MovementState.idle
             ? Border.all(color: fg.withValues(alpha: 0.7))
             : null,
       ),
       child: Text(
-        state.label.toUpperCase(),
+        state.label,
         style: TextStyle(color: fg, fontSize: 10, fontWeight: FontWeight.w800),
       ),
     );
@@ -1557,29 +1409,7 @@ class GameHudOverlay extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    _buildMovementModeBadge(snap.movementMode),
-                    if (snap.quakeSkateMode)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0x3310B981),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: const Color(0xFF34D399)),
-                        ),
-                        child: Text(
-                          'SKATE ${snap.currentSpeedPxPerSec.round()} px/s',
-                          style: const TextStyle(
-                            color: Color(0xFF6EE7B7),
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      )
-                    else
-                      _buildMovementBadge(snap.movementState),
+                    _buildMovementBadge(snap.movementState),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,

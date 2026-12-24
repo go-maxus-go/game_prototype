@@ -10,7 +10,6 @@ import 'package:flutter/widgets.dart';
 
 import '../combat/combat_controller.dart';
 import '../combat/movement_controller.dart';
-import '../combat/quake_skate_controller.dart';
 import '../config/game_config.dart';
 import 'components/ability_components.dart';
 import 'components/damage_target.dart';
@@ -48,14 +47,11 @@ class HudSnapshot {
     required this.kineticArmorDurationRemaining,
     required this.kineticArmorDamageReductionPercent,
     required this.overchargeDurationRemaining,
-    required this.movementMode,
-    required this.alwaysRun,
     required this.movementState,
-    required this.quakeSkateMode,
-    required this.skateZone,
     required this.currentSpeedPxPerSec,
     required this.peakSpeedPxPerSec,
     required this.speedRunMultiplier,
+    required this.currentTurnRateDegPerSec,
     required this.isOnRaceTrack,
     required this.raceTrackLayout,
     required this.cameraZoom,
@@ -112,20 +108,17 @@ class HudSnapshot {
   final double kineticArmorDurationRemaining;
   final double kineticArmorDamageReductionPercent;
   final double overchargeDurationRemaining;
-  final HeroMovementMode movementMode;
 
   bool get isFireShieldActive =>
       fireShieldRemaining > 0.0 && fireShieldDurationRemaining > 0.0;
   bool get isKineticArmorActive => kineticArmorDurationRemaining > 0.0;
   bool get isOverchargeActive => overchargeDurationRemaining > 0.0;
   bool get hasRedEnergy => activeAbilitySet == AbilitySetType.sonic;
-  final bool alwaysRun;
   final MovementState movementState;
-  final bool quakeSkateMode;
-  final SkateZone skateZone;
   final double currentSpeedPxPerSec;
   final double peakSpeedPxPerSec;
   final double speedRunMultiplier;
+  final double currentTurnRateDegPerSec;
   final bool isOnRaceTrack;
   final RaceTrackLayout raceTrackLayout;
   final double cameraZoom;
@@ -522,8 +515,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     combat.resetAll();
     movement.reset();
     hero.restoreFullHp();
-    hero.quakeSkate.reset();
-    hero.quakeSkate.peakSpeed = 0.0;
+    movement.peakSpeed = 0.0;
 
     if (target == RoomType.training) {
       final w = _config.trainingRoom.width;
@@ -711,15 +703,12 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         final startDir = isVertical ? Direction8.north : Direction8.east;
         hero.position.setFrom(track.startLinePosition);
         combat.facing = startDir;
-        movement.facing = startDir;
-        hero.quakeSkate.reset(facingAngleRadians: track.startHeadingRadians);
+        movement.reset(facingAngleRadians: track.startHeadingRadians);
       }
-      // Enable Roller-Blade / Quake 3 mode by default on the Race Track (Space toggles anytime!)
-      hero.setQuakeSkateMode(true, showPopup: false);
       _showBanner(
         isVertical
-            ? '20k Vertical Track — Hold W, then sweep W+A / W+D toward the bright outer edge of the shrinking green sweet spot!'
-            : 'Technical Circuit — Works in all 8 directions! Sweep the gold needle toward the bright outer edge of the green sweet spot!',
+            ? '20k Vertical Track — Carve turns (W+A / W+D) in a wave to build speed! Going straight decays speed; S brakes fast!'
+            : 'Technical Circuit — Carve turns to accelerate; higher speed slows turning! Press opposite direction to brake rapidly!',
         4.2,
       );
     } else {
@@ -1065,15 +1054,6 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       }
       if (phys == PhysicalKeyboardKey.keyP || log == LogicalKeyboardKey.keyP) {
         useAbilitySlot(AbilitySlot.fireSpirit);
-        return KeyEventResult.handled;
-      }
-      if (phys == PhysicalKeyboardKey.space ||
-          log == LogicalKeyboardKey.space) {
-        toggleQuakeSkateMode();
-        return KeyEventResult.handled;
-      }
-      if (phys == PhysicalKeyboardKey.keyR || log == LogicalKeyboardKey.keyR) {
-        toggleAlwaysRun();
         return KeyEventResult.handled;
       }
     }
@@ -1511,17 +1491,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     return true;
   }
 
-  /// Toggles Quake 3 / Roller-Blade movement on/off (bound to Space and HUD toggle).
-  void toggleQuakeSkateMode() {
-    if (!isReady) return;
-    hero.setQuakeSkateMode(!hero.quakeSkateMode);
-    _pushHud(force: true);
-  }
-
   /// Resets the speedometer peak speed readout.
   void resetPeakSpeed() {
     if (!isReady) return;
-    hero.quakeSkate.resetPeakSpeed();
+    movement.resetPeakSpeed();
     _pushHud(force: true);
   }
 
@@ -1548,33 +1521,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         : Direction8.east;
     hero.position.setFrom(track.startLinePosition);
     combat.facing = startDir;
-    movement.facing = startDir;
-    hero.quakeSkate.reset(facingAngleRadians: track.startHeadingRadians);
-    hero.quakeSkate.peakSpeed = 0.0;
+    movement.reset(facingAngleRadians: track.startHeadingRadians);
+    movement.peakSpeed = 0.0;
     _syncCameraAndVisibleRect();
     _pushHud(force: true);
-  }
-
-  /// Toggles Always Run on/off (bound to hotkey R and HUD/config toggle).
-  void toggleAlwaysRun() {
-    final next = !_config.hero.alwaysRun;
-    _config = _config.copyWith(hero: _config.hero.copyWith(alwaysRun: next));
-    if (isReady) {
-      combat.updateConfig(_config);
-      movement.updateConfig(_config);
-      world.add(
-        FloatingTextComponent(
-          worldPos: hero.position + Vector2(0, -82),
-          text: next ? 'ALWAYS RUN: ON' : 'ALWAYS RUN: OFF',
-          color: next ? const Color(0xFF67E8F9) : const Color(0xFFCBD5E1),
-          fontSize: 13.5,
-          duration: 0.75,
-        ),
-      );
-      _pushHud(force: true);
-    } else {
-      hudNotifier.value = _buildHudSnapshot();
-    }
   }
 
   @override
@@ -1653,7 +1603,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     final hasContinuousTelemetry =
         currentRoom == RoomType.battle ||
         currentRoom == RoomType.raceTrack ||
-        hero.quakeSkateMode ||
+        movement.currentSpeed > 1.0 ||
         hero.energy < hero.maxEnergy ||
         hero.redEnergy > 0.0 ||
         hero.isFireShieldActive ||
@@ -1687,13 +1637,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       _controllableChakram?.phase,
       _chakrams.length,
       _fireSpirit != null,
-      _config.hero.movementMode,
-      _config.hero.alwaysRun,
       movement.state,
-      hero.quakeSkateMode,
-      hero.quakeSkate.currentZone,
       hero.currentMoveSpeed.round(),
-      hero.quakeSkate.peakSpeed.round(),
+      movement.peakSpeed.round(),
+      movement.currentTurnRateDegreesPerSecond.round(),
       _raceTrack == null || _raceTrack!.isOnTrack(hero.position),
       _config.raceTrack.layout,
       (_cameraZoom * 100).round(),
@@ -1751,14 +1698,11 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         kineticArmorDurationRemaining: 0,
         kineticArmorDamageReductionPercent: 0,
         overchargeDurationRemaining: 0,
-        movementMode: _config.hero.movementMode,
-        alwaysRun: _config.hero.alwaysRun,
         movementState: MovementState.idle,
-        quakeSkateMode: false,
-        skateZone: SkateZone.idle,
         currentSpeedPxPerSec: 0,
         peakSpeedPxPerSec: 0,
         speedRunMultiplier: 0,
+        currentTurnRateDegPerSec: _config.movement.baseTurnRateDegreesPerSecond,
         isOnRaceTrack: true,
         raceTrackLayout: _config.raceTrack.layout,
         cameraZoom: _cameraZoom,
@@ -1829,15 +1773,12 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       kineticArmorDamageReductionPercent:
           hero.kineticArmorDamageReductionFraction * 100.0,
       overchargeDurationRemaining: hero.overchargeDurationRemaining,
-      movementMode: _config.hero.movementMode,
-      alwaysRun: _config.hero.alwaysRun,
       movementState: movement.state,
-      quakeSkateMode: hero.quakeSkateMode,
-      skateZone: hero.quakeSkate.currentZone,
       currentSpeedPxPerSec: hero.currentMoveSpeed,
-      peakSpeedPxPerSec: hero.quakeSkate.peakSpeed,
+      peakSpeedPxPerSec: movement.peakSpeed,
       speedRunMultiplier:
           hero.currentMoveSpeed / math.max(1.0, _config.hero.runSpeed),
+      currentTurnRateDegPerSec: movement.currentTurnRateDegreesPerSecond,
       isOnRaceTrack:
           _raceTrack == null || _raceTrack!.isOnTrack(hero.position),
       raceTrackLayout: _config.raceTrack.layout,

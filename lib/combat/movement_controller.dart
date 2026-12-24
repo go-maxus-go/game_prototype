@@ -6,10 +6,10 @@ import '../config/game_config.dart';
 import 'combat_controller.dart';
 
 enum MovementState {
-  idle('Idle'),
-  walking('Walk'),
-  dashing('Dash'),
-  running('Run');
+  idle('IDLE'),
+  moving('RUN'),
+  boosting('BOOST'),
+  braking('BRAKE');
 
   const MovementState(this.label);
   final String label;
@@ -46,37 +46,34 @@ abstract final class WasdBits {
       d: (mask & d) != 0,
     );
   }
-
-  static bool areOrthogonal(int bit1, int bit2) {
-    final v1 = (bit1 == w || bit1 == s);
-    final v2 = (bit2 == w || bit2 == s);
-    return v1 != v2;
-  }
-
-  static List<int> orthogonalBits(int bit) {
-    if (bit == w || bit == s) return const [a, d];
-    return const [w, s];
-  }
 }
 
-/// Handles keyboard-only hero locomotion across 4 selectable control schemes:
-/// 1. [HeroMovementMode.instant8Way]: classic instant 8-directional WASD + 2x dash/run.
-/// 2. [HeroMovementMode.smoothTurn]: continuous 360° directional arrow that rotates
-///    smoothly toward the held WASD direction over `turnTimePer45Seconds` while moving.
-/// 3. [HeroMovementMode.tankSteer]: W forward, S backpedal (facing forward), A/D rotate 360°.
-/// 4. [HeroMovementMode.momentumDrift]: physics acceleration & traction drift arcs.
+/// Unified combat + traversal movement controller.
+///
+/// Rules:
+/// 1. Base speed is regular `hero.runSpeed` (no walk/run split, no double-tap dashes).
+/// 2. Changing direction rotates the velocity vector smoothly toward WASD; while
+///    actively turning, the hero accelerates continuously by `X%` per 45 degrees
+///    turned, where `X` diminishes as speed grows.
+/// 3. Holding one straight direction above `runSpeed` (no rotation) decays excess
+///    speed smoothly back toward `runSpeed`.
+/// 4. Pressing an opposite direction (rear cone 135°..180°) rapidly brakes to a
+///    near-stop and immediately launches in the new direction.
+/// 5. Rotation rate is fast at regular speed (nimble in close fights) and slows
+///    down at higher speeds (wider sinusoidal arcs during fast travel).
+/// 6. Releasing all direction keys stops the hero quickly.
 class HeroMovementController {
   HeroMovementController({required this._config});
 
-  static const double _maxTapHoldSeconds = 0.35;
-  static const double _earlyDashSteerSeconds = 0.06;
-  static const double _maxChordReleaseSkewSeconds = 0.18;
-  static const double _tankBackpedalFactor = 0.65;
+  /// Threshold for the opposite-direction rear braking cone (135°..180°).
+  /// Slightly below 135° so exact 135° diagonals (e.g. S+A / S+D while going North)
+  /// reliably enter rapid brake regardless of float rounding.
+  static const double _rearBrakeThresholdRad = 134.0 * (math.pi / 180.0);
+  static const double _standstillSpeedEpsilon = 12.0;
+  static const double _alignedAngleEpsilonRad = 0.25 * (math.pi / 180.0);
 
   GameConfig _config;
   GameConfig get config => _config;
-  HeroMovementMode get mode => _config.hero.movementMode;
-  bool get alwaysRun => _config.hero.alwaysRun;
 
   double _externalMoveSpeedMultiplier = 1.0;
   double get externalMoveSpeedMultiplier => _externalMoveSpeedMultiplier;
@@ -84,21 +81,25 @@ class HeroMovementController {
     _externalMoveSpeedMultiplier = mult.clamp(0.2, 10.0);
   }
 
-  double get _walkSpeed => _config.hero.walkSpeed * _externalMoveSpeedMultiplier;
-  double get _runSpeed => _config.hero.runSpeed * _externalMoveSpeedMultiplier;
-  /// Ensures active forward movement is in `running` whenever Always Run is enabled,
-  /// even if transitioning directly from coasting/braking (`momentumDrift`) or backpedaling (`tankSteer`).
-  void _ensureActiveMoveState() {
-    if (_config.hero.alwaysRun) {
-      state = MovementState.running;
-    } else if (state == MovementState.idle) {
-      state = MovementState.walking;
-    }
-  }
+  final Vector2 _velocity = Vector2.zero();
+  Vector2 get currentVelocity => _velocity.clone();
+  double get currentSpeed => _velocity.length;
+
+  double peakSpeed = 0.0;
+  bool isOnOffTrackRough = false;
+
+  // Anti-spam continuous turn-arc commitment tracking:
+  // Counts degrees rotated continuously in the same direction (+1 CW, -1 CCW).
+  // Reversing turn direction or straightening out resets it to 0, so rapid A/D
+  // jittering yields minimal boost compared to committed W+A <-> W+D carves.
+  double _continuousTurnDegrees = 0.0;
+  int _lastTurnSign = 0;
+
+  double get continuousTurnDegrees => _continuousTurnDegrees;
 
   MovementState state = MovementState.idle;
 
-  // Continuous 360° facing/movement arrow angle in radians (0 = East, -pi/2 = North)
+  // Continuous 360° movement/heading angle in radians (0 = East, -pi/2 = North)
   double _facingAngleRadians = Direction8.east.angleRadians;
   double get facingAngleRadians => _facingAngleRadians;
 
@@ -116,852 +117,388 @@ class HeroMovementController {
 
   Direction8? get heldDirection => WasdBits.toDirection8(_heldMask);
 
-  /// Desired target angle from WASD in steering/drift modes (for ground arrow telemetry).
-  double? get targetAngleRadians {
-    if (mode == HeroMovementMode.smoothTurn ||
-        mode == HeroMovementMode.momentumDrift) {
-      return heldDirection?.angleRadians;
+  /// Live effective rotation speed (deg/s) at the hero's current speed.
+  double get currentTurnRateDegreesPerSecond => _turnRateDegForSpeed(
+    currentSpeed,
+    baseRunSpeed: _baseRunSpeed,
+  );
+
+  /// Live effective turn-boost percentage per 45° turned at current speed.
+  double get currentTurnBoostPercentPer45Deg => _turnBoostPercentForSpeed(
+    currentSpeed,
+    baseRunSpeed: _baseRunSpeed,
+  );
+
+  double get _baseRunSpeed =>
+      _config.hero.runSpeed * _externalMoveSpeedMultiplier;
+
+  double _turnRateDegForSpeed(double speed, {required double baseRunSpeed}) {
+    final mv = _config.movement;
+    final baseTurn = mv.baseTurnRateDegreesPerSecond;
+    if (baseTurn <= 0.0) return 0.0;
+    if (speed <= baseRunSpeed ||
+        mv.highSpeedTurnPenaltyPower <= 0.0 ||
+        mv.highSpeedTurnPenaltyScale <= 0.0) {
+      return baseTurn;
     }
-    return null;
+    final excessSpeed = math.max(0.0, speed - baseRunSpeed);
+    final effectiveDenom =
+        baseRunSpeed + mv.highSpeedTurnPenaltyScale * excessSpeed;
+    final ratio = (baseRunSpeed / math.max(effectiveDenom, 1.0)).clamp(0.0, 1.0);
+    final scaled =
+        baseTurn * math.pow(ratio, mv.highSpeedTurnPenaltyPower).toDouble();
+    final floor = math.min(baseTurn, mv.minTurnRateDegreesPerSecond);
+    return math.max(floor, scaled);
   }
 
-  /// True when backpedaling in Tank mode (moving backward while facing forward).
-  bool get isBackpedaling {
-    if (mode != HeroMovementMode.tankSteer) return false;
-    if (state == MovementState.dashing) return _dashIsBackstep;
-    return (_heldMask & WasdBits.s) != 0 && (_heldMask & WasdBits.w) == 0;
-  }
-
-  /// True when actively rotating left/right via A/D in Tank mode.
-  bool get isTankTurning {
-    if (mode != HeroMovementMode.tankSteer) return false;
-    final a = (_heldMask & WasdBits.a) != 0;
-    final d = (_heldMask & WasdBits.d) != 0;
-    return a != d;
-  }
-
-  double _now = 0.0;
-
-  // Per-key tap tracking (indexed 0..3 for W, A, S, D)
-  final List<double> _keyDownTime = List<double>.filled(4, -100.0);
-  final List<double> _keyLastTapEndTime = List<double>.filled(4, -100.0);
-
-  // Pending diagonal grace window when one key of a recent 2-key chord is double-tapped
-  int _pendingDashBit = 0;
-  double _pendingDashDeadline = -100.0;
-
-  // Active movement dash state
-  double _dashAngleRadians = Direction8.east.angleRadians;
-  Direction8 get dashDirection => Direction8.fromAngle(_dashAngleRadians);
-  double get dashAngleRadians => _dashAngleRadians;
-  double _dashElapsed = 0.0;
-  double _dashDuration = 0.20;
-  double _dashDistance = 165.0;
-  bool _dashCanUpgradeDiagonal = false;
-  bool _dashIsBackstep = false;
-
-  // Physics momentum state (used in HeroMovementMode.momentumDrift)
-  final Vector2 _momentumVelocity = Vector2.zero();
-  Vector2 get momentumVelocity => _momentumVelocity.clone();
-
-  /// Progress [0..1] across the current movement dash.
-  double get dashProgress => state == MovementState.dashing && _dashDuration > 0
-      ? (_dashElapsed / _dashDuration).clamp(0.0, 1.0)
-      : 0.0;
-
-  /// True when the hero is performing a movement dash (double-tap WASD).
-  bool get isMovementDashing => state == MovementState.dashing;
-
-  /// True when the hero is running (after holding direction past a dash).
-  bool get isRunning => state == MovementState.running;
-
-  /// True when the hero is walking at base walk speed.
-  bool get isWalking => state == MovementState.walking;
-
-  Vector2 get _facingUnitVector =>
-      Vector2(math.cos(_facingAngleRadians), math.sin(_facingAngleRadians));
-
-  Vector2 get _dashUnitVector =>
-      Vector2(math.cos(_dashAngleRadians), math.sin(_dashAngleRadians));
-
-  double get _turnAngularSpeed =>
-      (math.pi / 4.0) / _config.hero.turnTimePer45Seconds;
-
-  /// Resolves the attack aim angle and dash flag appropriate for the current control mode.
-  ({bool isDashing, double aimAngleRadians, Direction8 direction})
-  resolveAttackHeading() {
-    final allowDash = _config.hero.allowDashAttacks;
-    switch (mode) {
-      case HeroMovementMode.instant8Way:
-        final dir = heldDirection;
-        if (dir != null) {
-          return (
-            isDashing: allowDash,
-            aimAngleRadians: dir.angleRadians,
-            direction: dir,
-          );
-        }
-        return (
-          isDashing: false,
-          aimAngleRadians: _facingAngleRadians,
-          direction: facing,
-        );
-      case HeroMovementMode.smoothTurn:
-        return (
-          isDashing: allowDash && heldDirection != null,
-          aimAngleRadians: _facingAngleRadians,
-          direction: facing,
-        );
-      case HeroMovementMode.tankSteer:
-        final forwardHeld =
-            (_heldMask & WasdBits.w) != 0 && (_heldMask & WasdBits.s) == 0;
-        return (
-          isDashing: allowDash && forwardHeld,
-          aimAngleRadians: _facingAngleRadians,
-          direction: facing,
-        );
-      case HeroMovementMode.momentumDrift:
-        final dir = heldDirection;
-        if (dir != null) {
-          final angle = _momentumVelocity.length > 25.0
-              ? _facingAngleRadians
-              : dir.angleRadians;
-          return (
-            isDashing: allowDash,
-            aimAngleRadians: angle,
-            direction: Direction8.fromAngle(angle),
-          );
-        }
-        return (
-          isDashing: false,
-          aimAngleRadians: _facingAngleRadians,
-          direction: facing,
-        );
+  double _turnBoostPercentForSpeed(
+    double speed, {
+    required double baseRunSpeed,
+  }) {
+    final mv = _config.movement;
+    final baseBoost = mv.turnBoostPercentPer45Deg;
+    if (baseBoost <= 0.0) return 0.0;
+    if (speed <= baseRunSpeed || mv.turnBoostDiminishPower <= 0.0) {
+      return baseBoost;
     }
-  }
-
-  /// Current movement velocity vector (px/s) for non-attack locomotion.
-  Vector2 get currentVelocity {
-    if (state == MovementState.dashing) {
-      if (_dashDuration <= 0.0001 || _dashDistance <= 0.0) {
-        return Vector2.zero();
-      }
-      return _dashUnitVector * (_dashDistance / _dashDuration);
-    }
-
-    switch (mode) {
-      case HeroMovementMode.instant8Way:
-        switch (state) {
-          case MovementState.idle:
-            return Vector2.zero();
-          case MovementState.walking:
-            final dir = heldDirection;
-            if (dir == null) return Vector2.zero();
-            return dir.unitVector * _walkSpeed;
-          case MovementState.running:
-            final dir = heldDirection;
-            if (dir == null) return Vector2.zero();
-            return dir.unitVector * _runSpeed;
-          case MovementState.dashing:
-            return Vector2.zero();
-        }
-      case HeroMovementMode.smoothTurn:
-        switch (state) {
-          case MovementState.idle:
-            return Vector2.zero();
-          case MovementState.walking:
-            return _facingUnitVector * _walkSpeed;
-          case MovementState.running:
-            return _facingUnitVector * _runSpeed;
-          case MovementState.dashing:
-            return Vector2.zero();
-        }
-      case HeroMovementMode.tankSteer:
-        final wHeld = (_heldMask & WasdBits.w) != 0;
-        final sHeld = (_heldMask & WasdBits.s) != 0;
-        if (wHeld && !sHeld) {
-          final spd = state == MovementState.running ? _runSpeed : _walkSpeed;
-          return _facingUnitVector * spd;
-        }
-        if (sHeld && !wHeld) {
-          return -_facingUnitVector * (_walkSpeed * _tankBackpedalFactor);
-        }
-        return Vector2.zero();
-      case HeroMovementMode.momentumDrift:
-        return _momentumVelocity.clone();
-    }
+    final ratio = (baseRunSpeed / math.max(speed, 1.0)).clamp(0.0, 1.0);
+    return baseBoost * math.pow(ratio, mv.turnBoostDiminishPower).toDouble();
   }
 
   void updateConfig(GameConfig newConfig) {
-    final prevMode = _config.hero.movementMode;
-    final prevAlwaysRun = _config.hero.alwaysRun;
     _config = newConfig;
-    if (prevMode != newConfig.hero.movementMode) {
-      _momentumVelocity.setZero();
-      _pendingDashBit = 0;
-      _pendingDashDeadline = -100.0;
-      _dashIsBackstep = false;
-      _clearTapHistory();
-      if (state == MovementState.dashing) {
-        state = MovementState.idle;
-      }
-      _reconcileNonDashState();
-    } else if (prevAlwaysRun != newConfig.hero.alwaysRun &&
-        state != MovementState.dashing) {
-      if (newConfig.hero.alwaysRun) {
-        if (state == MovementState.walking) {
-          final canUpgrade = switch (mode) {
-            HeroMovementMode.tankSteer =>
-              (_heldMask & WasdBits.w) != 0 && (_heldMask & WasdBits.s) == 0,
-            HeroMovementMode.momentumDrift =>
-              heldDirection != null || _momentumVelocity.length >= 4.0,
-            HeroMovementMode.instant8Way ||
-            HeroMovementMode.smoothTurn => heldDirection != null,
-          };
-          if (canUpgrade) {
-            state = MovementState.running;
-          }
-        }
-      } else if (state == MovementState.running) {
-        state = MovementState.walking;
-      }
-    }
   }
 
-  /// Resets all movement, dash, run, momentum, and held-key state (e.g., on room switch).
-  void reset() {
+  void resetPeakSpeed() {
+    peakSpeed = currentSpeed;
+  }
+
+  /// Resets all movement, velocity, and held-key state (e.g., on room switch).
+  void reset({double? facingAngleRadians}) {
     state = MovementState.idle;
     _heldMask = 0;
-    _pendingDashBit = 0;
-    _pendingDashDeadline = -100.0;
-    _dashElapsed = 0.0;
-    _dashCanUpgradeDiagonal = false;
-    _dashIsBackstep = false;
-    _momentumVelocity.setZero();
-    _clearTapHistory();
+    _velocity.setZero();
+    isOnOffTrackRough = false;
+    _continuousTurnDegrees = 0.0;
+    _lastTurnSign = 0;
+    if (facingAngleRadians != null) {
+      _facingAngleRadians = normalizeAngleRadians(facingAngleRadians);
+    }
   }
 
-  /// Cancels any active movement dash, run, or drift momentum (e.g., when an attack starts),
-  /// while preserving `_heldMask` so held keys remain accurate after combat.
-  void cancelDashAndRun({bool preserveDriftWalkMomentum = false}) {
-    if (state == MovementState.dashing || state == MovementState.running) {
+  /// Drops excess speed or stops movement when an attack or special dash starts.
+  /// Preserves `_heldMask` so held keys remain accurate after the action.
+  void onActionStarted({
+    bool stopCompletely = true,
+    bool clampToRunSpeed = false,
+  }) {
+    _continuousTurnDegrees = 0.0;
+    _lastTurnSign = 0;
+    if (stopCompletely) {
+      _velocity.setZero();
       state = MovementState.idle;
+      return;
     }
-    _pendingDashBit = 0;
-    _pendingDashDeadline = -100.0;
-    _dashElapsed = 0.0;
-    _dashCanUpgradeDiagonal = false;
-    _dashIsBackstep = false;
-    if (preserveDriftWalkMomentum && mode == HeroMovementMode.momentumDrift) {
-      final maxWalk = _walkSpeed;
-      if (_momentumVelocity.length > maxWalk) {
-        _momentumVelocity.normalize();
-        _momentumVelocity.scale(maxWalk);
+    if (clampToRunSpeed) {
+      final base = _baseRunSpeed;
+      final spd = _velocity.length;
+      if (spd > base && spd > 1e-6) {
+        _velocity
+          ..normalize()
+          ..scale(base);
       }
-    } else {
-      _momentumVelocity.setZero();
-    }
-    _clearTapHistory();
-  }
-
-  /// Advances movement at `walkSpeed` while the hero is performing an attack or combo
-  /// (when `hero.walkDuringAttacks` is enabled). Never triggers dashes or sprint speed.
-  Vector2 updateWalkDuringAttack(double dt) {
-    _now += dt;
-    _pendingDashBit = 0;
-    _pendingDashDeadline = -100.0;
-    _dashElapsed = 0.0;
-    _dashCanUpgradeDiagonal = false;
-    _dashIsBackstep = false;
-
-    final walkSpd = _walkSpeed;
-    switch (mode) {
-      case HeroMovementMode.instant8Way:
-        final dir = heldDirection;
-        if (dir == null) {
-          state = MovementState.idle;
-          return Vector2.zero();
-        }
-        state = MovementState.walking;
-        _facingAngleRadians = dir.angleRadians;
-        return dir.unitVector * (walkSpd * dt);
-
-      case HeroMovementMode.smoothTurn:
-        final target = heldDirection;
-        if (target == null) {
-          state = MovementState.idle;
-          return Vector2.zero();
-        }
-        state = MovementState.walking;
-        final startAngle = _facingAngleRadians;
-        final diff = normalizeAngleRadians(target.angleRadians - startAngle);
-        final maxStep = _turnAngularSpeed * dt;
-        final double appliedStep;
-        if (diff.abs() <= maxStep) {
-          appliedStep = diff;
-          _facingAngleRadians = target.angleRadians;
-        } else {
-          appliedStep = (diff >= 0 ? 1.0 : -1.0) * maxStep;
-          _facingAngleRadians = normalizeAngleRadians(startAngle + appliedStep);
-        }
-        final moveAngle = normalizeAngleRadians(startAngle + appliedStep * 0.5);
-        return Vector2(math.cos(moveAngle), math.sin(moveAngle)) * (walkSpd * dt);
-
-      case HeroMovementMode.tankSteer:
-        final aHeld = (_heldMask & WasdBits.a) != 0;
-        final dHeld = (_heldMask & WasdBits.d) != 0;
-        final wHeld = (_heldMask & WasdBits.w) != 0;
-        final sHeld = (_heldMask & WasdBits.s) != 0;
-
-        final startAngle = _facingAngleRadians;
-        final turnSign = (dHeld ? 1 : 0) - (aHeld ? 1 : 0);
-        final appliedStep = turnSign * _turnAngularSpeed * dt;
-        if (turnSign != 0) {
-          _facingAngleRadians = normalizeAngleRadians(startAngle + appliedStep);
-        }
-        final moveAngle = normalizeAngleRadians(startAngle + appliedStep * 0.5);
-        final fwd = Vector2(math.cos(moveAngle), math.sin(moveAngle));
-        if (wHeld && !sHeld) {
-          state = MovementState.walking;
-          return fwd * (walkSpd * dt);
-        }
-        if (sHeld && !wHeld) {
-          state = MovementState.walking;
-          return -fwd * (walkSpd * _tankBackpedalFactor * dt);
-        }
+      if (_velocity.length2 <= 1.0) {
         state = MovementState.idle;
-        return Vector2.zero();
+      } else {
+        state = MovementState.moving;
+      }
+    }
+  }
 
-      case HeroMovementMode.momentumDrift:
-        final dir = heldDirection;
-        final targetVel = dir != null ? dir.unitVector * walkSpd : Vector2.zero();
-        final responsiveness = dir != null
-            ? _config.hero.driftResponsiveness
-            : _config.hero.driftResponsiveness * 1.35;
-        final alpha = 1.0 - math.exp(-responsiveness * dt);
-        _momentumVelocity.add((targetVel - _momentumVelocity) * alpha);
-
-        final speedMag = _momentumVelocity.length;
-        if (dir == null && speedMag < 4.0) {
-          _momentumVelocity.setZero();
+  /// Projects velocity cleanly onto the actual post-collision displacement so
+  /// sliding along arena walls or pillars doesn't retain blocked inward speed.
+  void syncAfterCollision({
+    required Vector2 desiredDelta,
+    required Vector2 actualDelta,
+    required double dt,
+  }) {
+    if (dt <= 1e-6) return;
+    final diffSq = (desiredDelta - actualDelta).length2;
+    if (diffSq > 0.25) {
+      _velocity.setFrom(actualDelta / dt);
+      if (_velocity.length2 > 1.0) {
+        _facingAngleRadians = math.atan2(_velocity.y, _velocity.x);
+      } else {
+        _velocity.setZero();
+        if (heldDirection == null) {
           state = MovementState.idle;
-          return Vector2.zero();
         }
-        state = MovementState.walking;
-        if (speedMag > 8.0) {
-          _facingAngleRadians = math.atan2(
-            _momentumVelocity.y,
-            _momentumVelocity.x,
-          );
-        }
-        return _momentumVelocity * dt;
-    }
-  }
-
-  void _clearTapHistory() {
-    for (var i = 0; i < 4; i++) {
-      _keyDownTime[i] = -100.0;
-      _keyLastTapEndTime[i] = -100.0;
-    }
-  }
-
-  static int _bitIndex(int bit) {
-    switch (bit) {
-      case WasdBits.w:
-        return 0;
-      case WasdBits.a:
-        return 1;
-      case WasdBits.s:
-        return 2;
-      case WasdBits.d:
-      default:
-        return 3;
+      }
     }
   }
 
   /// Synchronizes the exact currently held WASD bitmask.
-  /// Call on key-down and key-up events (key repeats keep the mask identical,
-  /// so they produce zero edge transitions and never cause false double-taps).
   void syncHeldMask(int newMask, {required bool movementLocked}) {
-    final prevMask = _heldMask;
-    if (newMask == prevMask) return;
-
-    final pressed = newMask & ~prevMask;
-    final released = prevMask & ~newMask;
     _heldMask = newMask;
-
-    // Handle releases first so opposing key swaps stay clean
-    if (released != 0) {
-      for (final bit in WasdBits.all) {
-        if ((released & bit) != 0) {
-          _onBitReleased(bit, movementLocked: movementLocked);
-        }
-      }
-    }
-
-    if (pressed != 0) {
-      for (final bit in WasdBits.all) {
-        if ((pressed & bit) != 0) {
-          _onBitPressed(bit, movementLocked: movementLocked);
-        }
-      }
-    }
-
-    if (!movementLocked) {
-      _reconcileNonDashState();
-    }
   }
 
-  void _onBitReleased(int bit, {required bool movementLocked}) {
-    final idx = _bitIndex(bit);
-    final downAt = _keyDownTime[idx];
-    _keyDownTime[idx] = -100.0;
-
-    if (!movementLocked &&
-        state != MovementState.dashing &&
-        downAt >= 0.0 &&
-        (_now - downAt) <= _maxTapHoldSeconds) {
-      _keyLastTapEndTime[idx] = _now;
+  /// Resolves the attack aim angle and attack-dash flag from current input/heading.
+  ({bool isDashing, double aimAngleRadians, Direction8 direction})
+  resolveAttackHeading() {
+    final allowDash = _config.hero.allowDashAttacks;
+    final dir = heldDirection;
+    if (dir != null) {
+      final angle = _velocity.length > 25.0
+          ? _facingAngleRadians
+          : dir.angleRadians;
+      return (
+        isDashing: allowDash,
+        aimAngleRadians: angle,
+        direction: Direction8.fromAngle(angle),
+      );
     }
-  }
-
-  void _onBitPressed(int bit, {required bool movementLocked}) {
-    final idx = _bitIndex(bit);
-    if (movementLocked) {
-      _keyDownTime[idx] = -100.0;
-      _keyLastTapEndTime[idx] = -100.0;
-      return;
-    }
-
-    // Tank mode: only W (forward dash) and S (backstep dash) use double-tap dash;
-    // A and D strictly rotate the hero's aim arrow.
-    if (mode == HeroMovementMode.tankSteer) {
-      if (state == MovementState.dashing) return;
-      if (bit != WasdBits.w && bit != WasdBits.s) return;
-
-      final tapWindow = _config.hero.doubleTapWindowSeconds;
-      final lastEnd = _keyLastTapEndTime[idx];
-      final isDoubleTap = lastEnd >= 0.0 && (_now - lastEnd) <= tapWindow;
-      _keyDownTime[idx] = _now;
-
-      if (!isDoubleTap) return;
-      _keyLastTapEndTime[idx] = -100.0;
-
-      if (bit == WasdBits.w) {
-        _startAngleDash(
-          angleRadians: _facingAngleRadians,
-          canUpgradeDiagonal: false,
-          isBackstep: false,
-        );
-      } else {
-        _startAngleDash(
-          angleRadians: normalizeAngleRadians(_facingAngleRadians + math.pi),
-          canUpgradeDiagonal: false,
-          isBackstep: true,
-        );
-      }
-      return;
-    }
-
-    // Standard 8-way double-tap + diagonal chord logic (Instant8Way, SmoothTurn, MomentumDrift)
-    if (state == MovementState.dashing) {
-      if (_dashCanUpgradeDiagonal && _dashElapsed <= _earlyDashSteerSeconds) {
-        final combined = WasdBits.toDirection8(_heldMask);
-        if (combined != null && combined != dashDirection) {
-          _dashAngleRadians = combined.angleRadians;
-          _facingAngleRadians = combined.angleRadians;
-          _dashCanUpgradeDiagonal = false;
-        }
-      }
-      return;
-    }
-
-    final tapWindow = _config.hero.doubleTapWindowSeconds;
-    final chordGrace = _config.hero.chordGraceSeconds;
-
-    // Case 1: Already opened a diagonal chord grace window after double-tapping one key
-    if (_pendingDashBit != 0 &&
-        _now <= _pendingDashDeadline &&
-        WasdBits.areOrthogonal(_pendingDashBit, bit)) {
-      final combinedDir = WasdBits.toDirection8(_pendingDashBit | bit);
-      if (combinedDir != null) {
-        _startDash(combinedDir, canUpgradeDiagonal: false);
-        return;
-      }
-    }
-
-    final lastEnd = _keyLastTapEndTime[idx];
-    final isDoubleTap = lastEnd >= 0.0 && (_now - lastEnd) <= tapWindow;
-    _keyDownTime[idx] = _now;
-
-    if (!isDoubleTap) {
-      return;
-    }
-
-    _keyLastTapEndTime[idx] = -100.0;
-
-    final currentDir = WasdBits.toDirection8(_heldMask);
-    for (final ortho in WasdBits.orthogonalBits(bit)) {
-      if ((_heldMask & ortho) != 0 && currentDir != null) {
-        _startDash(currentDir, canUpgradeDiagonal: false);
-        return;
-      }
-    }
-
-    var expectDiagonalPartner = false;
-    for (final ortho in WasdBits.orthogonalBits(bit)) {
-      final orthoEnd = _keyLastTapEndTime[_bitIndex(ortho)];
-      if (orthoEnd >= 0.0 &&
-          (_now - orthoEnd) <= tapWindow &&
-          (orthoEnd - lastEnd).abs() <= _maxChordReleaseSkewSeconds) {
-        expectDiagonalPartner = true;
-        break;
-      }
-    }
-
-    if (expectDiagonalPartner) {
-      _pendingDashBit = bit;
-      _pendingDashDeadline = _now + chordGrace;
-      return;
-    }
-
-    final dashDir = WasdBits.toDirection8(bit);
-    if (dashDir != null) {
-      _startDash(dashDir, canUpgradeDiagonal: true);
-    }
-  }
-
-  void _startDash(Direction8 dir, {required bool canUpgradeDiagonal}) {
-    _startAngleDash(
-      angleRadians: dir.angleRadians,
-      canUpgradeDiagonal: canUpgradeDiagonal,
-      isBackstep: false,
+    return (
+      isDashing: false,
+      aimAngleRadians: _facingAngleRadians,
+      direction: facing,
     );
   }
 
-  void _startAngleDash({
-    required double angleRadians,
-    required bool canUpgradeDiagonal,
-    required bool isBackstep,
+  /// Advances unified turn-boost locomotion by [dt].
+  /// Returns the displacement vector (`velocity * dt`) to apply.
+  Vector2 update(
+    double dt, {
+    required bool movementLocked,
+    bool isOffTrack = false,
+    bool capToRunSpeed = false,
   }) {
-    _pendingDashBit = 0;
-    _pendingDashDeadline = -100.0;
-    _clearTapHistory();
-
-    final normAngle = normalizeAngleRadians(angleRadians);
-    if (!isBackstep) {
-      _facingAngleRadians = normAngle;
-    }
-    _dashAngleRadians = normAngle;
-    _dashDistance = _config.hero.dashDistance;
-    _dashDuration = _config.hero.dashDuration;
-    _dashElapsed = 0.0;
-    _dashCanUpgradeDiagonal = canUpgradeDiagonal;
-    _dashIsBackstep = isBackstep;
-
-    if (_dashDistance <= 0.1 || _dashDuration <= 0.001) {
-      if (mode == HeroMovementMode.tankSteer) {
-        final wHeld = (_heldMask & WasdBits.w) != 0;
-        final sHeld = (_heldMask & WasdBits.s) != 0;
-        state = (!isBackstep && wHeld && !sHeld)
-            ? MovementState.running
-            : ((wHeld != sHeld) ? MovementState.walking : MovementState.idle);
-      } else {
-        state = heldDirection != null
-            ? MovementState.running
-            : MovementState.idle;
-      }
-      return;
-    }
-
-    state = MovementState.dashing;
-  }
-
-  void _reconcileNonDashState() {
-    if (state == MovementState.dashing) return;
-
-    switch (mode) {
-      case HeroMovementMode.instant8Way:
-        final dir = heldDirection;
-        if (dir == null) {
-          state = MovementState.idle;
-          return;
-        }
-        _facingAngleRadians = dir.angleRadians;
-        _ensureActiveMoveState();
-      case HeroMovementMode.smoothTurn:
-        final dir = heldDirection;
-        if (dir == null) {
-          state = MovementState.idle;
-          return;
-        }
-        // Notice: do NOT snap _facingAngleRadians here — let update() smoothly
-        // rotate the movement arrow toward dir.angleRadians over turnTimePer45Seconds!
-        _ensureActiveMoveState();
-      case HeroMovementMode.tankSteer:
-        final wHeld = (_heldMask & WasdBits.w) != 0;
-        final sHeld = (_heldMask & WasdBits.s) != 0;
-        if (wHeld && !sHeld) {
-          _ensureActiveMoveState();
-        } else if (sHeld && !wHeld) {
-          state = MovementState.walking;
-        } else {
-          state = MovementState.idle;
-        }
-      case HeroMovementMode.momentumDrift:
-        final dir = heldDirection;
-        if (dir != null) {
-          _ensureActiveMoveState();
-        } else if (_momentumVelocity.length < 4.0) {
-          state = MovementState.idle;
-        } else if (state == MovementState.running && !_config.hero.alwaysRun) {
-          // Released keys while sprinting (Always Run OFF) -> drop to walking/braking state
-          state = MovementState.walking;
-        } else if (state == MovementState.walking && _config.hero.alwaysRun) {
-          state = MovementState.running;
-        }
-    }
-  }
-
-  /// Advances internal timers, pending chord grace windows, steering/momentum physics,
-  /// and active dash state. Returns the displacement vector (`velocity * dt`) to apply.
-  Vector2 update(double dt, {required bool movementLocked}) {
-    _now += dt;
+    if (dt <= 0.0) return Vector2.zero();
 
     if (movementLocked) {
-      if (state != MovementState.idle || _momentumVelocity.length2 > 0) {
-        cancelDashAndRun();
+      if (_velocity.length2 > 0.0 || state != MovementState.idle) {
+        _velocity.setZero();
+        state = MovementState.idle;
       }
+      _continuousTurnDegrees = 0.0;
+      _lastTurnSign = 0;
+      isOnOffTrackRough = false;
       return Vector2.zero();
     }
 
-    // Expire pending diagonal chord window -> fall back to dashing in the first key's direction
-    if (_pendingDashBit != 0 && _now + 1e-9 >= _pendingDashDeadline) {
-      final fallbackDir = WasdBits.toDirection8(_pendingDashBit);
-      _pendingDashBit = 0;
-      _pendingDashDeadline = -100.0;
-      if (fallbackDir != null && state != MovementState.dashing) {
-        _startDash(fallbackDir, canUpgradeDiagonal: false);
-      }
-    }
+    final mv = _config.movement;
+    final baseRun = _baseRunSpeed;
+    final applyOffTrackFriction = isOffTrack && mv.offTrackFrictionEnabled;
+    isOnOffTrackRough = applyOffTrackFriction;
 
-    if (state == MovementState.dashing) {
-      return _updateDash(dt);
-    }
+    var speed = _velocity.length;
 
-    switch (mode) {
-      case HeroMovementMode.instant8Way:
-        return _updateInstant8Way(dt);
-      case HeroMovementMode.smoothTurn:
-        return _updateSmoothTurn(dt);
-      case HeroMovementMode.tankSteer:
-        return _updateTankSteer(dt);
-      case HeroMovementMode.momentumDrift:
-        return _updateMomentumDrift(dt);
-    }
-  }
-
-  Vector2 _updateDash(double dt) {
-    final remainingDash = math.max(0.0, _dashDuration - _dashElapsed);
-    final dashUnit = _dashUnitVector;
-    if (dt + 1e-9 < remainingDash) {
-      _dashElapsed += dt;
-      final speed = _dashDistance / _dashDuration;
-      return dashUnit * (speed * dt);
-    }
-
-    // Complete exact remaining dash distance, then transition into running/walking/idle.
-    final dashDisplacement = remainingDash > 0
-        ? dashUnit * ((_dashDistance / _dashDuration) * remainingDash)
-        : Vector2.zero();
-    final leftoverDt = math.max(0.0, dt - remainingDash);
-    _dashElapsed = _dashDuration;
-    _dashCanUpgradeDiagonal = false;
-    final wasBackstep = _dashIsBackstep;
-    _dashIsBackstep = false;
-
-    switch (mode) {
-      case HeroMovementMode.instant8Way:
-        final dir = heldDirection;
-        if (dir != null) {
-          state = MovementState.running;
-          _facingAngleRadians = dir.angleRadians;
-          if (leftoverDt > 0) {
-            return dashDisplacement +
-                dir.unitVector * (_runSpeed * leftoverDt);
-          }
-        } else {
-          state = MovementState.idle;
-        }
-        return dashDisplacement;
-
-      case HeroMovementMode.smoothTurn:
-        final dir = heldDirection;
-        if (dir != null) {
-          state = MovementState.running;
-          if (leftoverDt > 0) {
-            return dashDisplacement + _updateSmoothTurn(leftoverDt);
-          }
-        } else {
-          state = MovementState.idle;
-        }
-        return dashDisplacement;
-
-      case HeroMovementMode.tankSteer:
-        final wHeld = (_heldMask & WasdBits.w) != 0;
-        final sHeld = (_heldMask & WasdBits.s) != 0;
-        if (!wasBackstep && wHeld && !sHeld) {
-          state = MovementState.running;
-          if (leftoverDt > 0) {
-            return dashDisplacement + _updateTankSteer(leftoverDt);
-          }
-        } else if (sHeld && !wHeld) {
-          state = MovementState.walking;
-          if (leftoverDt > 0) {
-            return dashDisplacement + _updateTankSteer(leftoverDt);
-          }
-        } else {
-          state = MovementState.idle;
-        }
-        return dashDisplacement;
-
-      case HeroMovementMode.momentumDrift:
-        final dir = heldDirection;
-        if (dir != null) {
-          state = MovementState.running;
-          _momentumVelocity.setFrom(dashUnit * _runSpeed);
-          if (leftoverDt > 0) {
-            return dashDisplacement + _updateMomentumDrift(leftoverDt);
-          }
-        } else {
-          _momentumVelocity.setFrom(dashUnit * (_walkSpeed * 0.45));
-          state = _config.hero.alwaysRun
-              ? MovementState.running
-              : MovementState.walking;
-          if (leftoverDt > 0) {
-            return dashDisplacement + _updateMomentumDrift(leftoverDt);
-          }
-        }
-        return dashDisplacement;
-    }
-  }
-
-  Vector2 _updateInstant8Way(double dt) {
-    final dir = heldDirection;
-    if (dir == null) {
-      state = MovementState.idle;
-      return Vector2.zero();
-    }
-    _facingAngleRadians = dir.angleRadians;
-    _ensureActiveMoveState();
-    final speed = state == MovementState.running ? _runSpeed : _walkSpeed;
-    return dir.unitVector * (speed * dt);
-  }
-
-  /// Mode 1: Smooth Turn Arrow — hero continues moving in the current arrow direction
-  /// while the arrow rotates smoothly toward the pressed WASD direction over
-  /// `turnTimePer45Seconds` per 45° step.
-  Vector2 _updateSmoothTurn(double dt) {
-    final target = heldDirection;
-    if (target == null) {
-      state = MovementState.idle;
-      return Vector2.zero();
-    }
-
-    _ensureActiveMoveState();
-
-    final startAngle = _facingAngleRadians;
-    final diff = normalizeAngleRadians(target.angleRadians - startAngle);
-    final maxStep = _turnAngularSpeed * dt;
-    final double appliedStep;
-    if (diff.abs() <= maxStep) {
-      appliedStep = diff;
-      _facingAngleRadians = target.angleRadians;
-    } else {
-      appliedStep = (diff >= 0 ? 1.0 : -1.0) * maxStep;
-      _facingAngleRadians = normalizeAngleRadians(startAngle + appliedStep);
-    }
-
-    // Use midpoint angle during this frame for smooth, frame-rate-independent curved arcs
-    final moveAngle = normalizeAngleRadians(startAngle + appliedStep * 0.5);
-    final speed = state == MovementState.running ? _runSpeed : _walkSpeed;
-    return Vector2(math.cos(moveAngle), math.sin(moveAngle)) * (speed * dt);
-  }
-
-  /// Mode 2: Tank / Forward + Rotate — A/D rotates 360° arrow left/right,
-  /// W moves forward along the arrow, S backpedals while keeping aim forward.
-  Vector2 _updateTankSteer(double dt) {
-    final aHeld = (_heldMask & WasdBits.a) != 0;
-    final dHeld = (_heldMask & WasdBits.d) != 0;
-    final wHeld = (_heldMask & WasdBits.w) != 0;
-    final sHeld = (_heldMask & WasdBits.s) != 0;
-
-    final startAngle = _facingAngleRadians;
-    final turnSign = (dHeld ? 1 : 0) - (aHeld ? 1 : 0);
-    final appliedStep = turnSign * _turnAngularSpeed * dt;
-    if (turnSign != 0) {
-      _facingAngleRadians = normalizeAngleRadians(startAngle + appliedStep);
-    }
-    final moveAngle = normalizeAngleRadians(startAngle + appliedStep * 0.5);
-    final fwd = Vector2(math.cos(moveAngle), math.sin(moveAngle));
-
-    if (wHeld && !sHeld) {
-      _ensureActiveMoveState();
-      final speed = state == MovementState.running ? _runSpeed : _walkSpeed;
-      return fwd * (speed * dt);
-    }
-    if (sHeld && !wHeld) {
-      state = MovementState.walking;
-      return -fwd * (_walkSpeed * _tankBackpedalFactor * dt);
-    }
-
-    state = MovementState.idle;
-    return Vector2.zero();
-  }
-
-  /// Mode 3: Momentum / Drift — physics velocity smoothly accelerates/drifts toward
-  /// WASD thrust direction and glides to a crisp stop when keys are released.
-  Vector2 _updateMomentumDrift(double dt) {
-    final dir = heldDirection;
-    final Vector2 targetVel;
-    if (dir != null) {
-      _ensureActiveMoveState();
-      final speed = state == MovementState.running ? _runSpeed : _walkSpeed;
-      targetVel = dir.unitVector * speed;
-    } else {
-      targetVel = Vector2.zero();
-      if (state == MovementState.running && !_config.hero.alwaysRun) {
-        state = MovementState.walking;
-      } else if (state == MovementState.walking && _config.hero.alwaysRun) {
-        state = MovementState.running;
+    // Off-track green grass drag in Race Track room (when enabled)
+    final offTrackCap = baseRun * mv.offTrackMaxSpeedRunMultiplier;
+    if (applyOffTrackFriction && speed > offTrackCap) {
+      final excess = speed - offTrackCap;
+      final bleed = excess * (1.0 - math.exp(-mv.offTrackDragPerSecond * dt));
+      speed = math.max(offTrackCap, speed - bleed);
+      if (_velocity.length2 > 1e-6) {
+        _velocity
+          ..normalize()
+          ..scale(speed);
       }
     }
 
-    final responsiveness = dir != null
-        ? _config.hero.driftResponsiveness
-        : _config.hero.driftResponsiveness * 1.35;
-    final alpha = 1.0 - math.exp(-responsiveness * dt);
-    _momentumVelocity.add((targetVel - _momentumVelocity) * alpha);
+    final effectiveBaseRun = applyOffTrackFriction
+        ? math.min(baseRun, offTrackCap)
+        : baseRun;
+    final maxAllowedSpeed = capToRunSpeed
+        ? effectiveBaseRun
+        : (applyOffTrackFriction
+              ? effectiveBaseRun
+              : baseRun * mv.maxSpeedRunMultiplier);
 
-    final speedMag = _momentumVelocity.length;
-    if (dir == null && speedMag < 4.0) {
-      _momentumVelocity.setZero();
-      state = MovementState.idle;
-      return Vector2.zero();
-    }
+    final wishDir = heldDirection;
 
-    if (speedMag > 8.0) {
-      _facingAngleRadians = math.atan2(
-        _momentumVelocity.y,
-        _momentumVelocity.x,
+    // 1. No direction held -> stop quickly!
+    if (wishDir == null) {
+      _continuousTurnDegrees = 0.0;
+      _lastTurnSign = 0;
+      if (speed <= _standstillSpeedEpsilon) {
+        _velocity.setZero();
+        state = MovementState.idle;
+        return Vector2.zero();
+      }
+      final nextSpeed = math.max(0.0, speed - mv.noInputStopDeceleration * dt);
+      if (nextSpeed <= 1.0) {
+        _velocity.setZero();
+        state = MovementState.idle;
+        return Vector2.zero();
+      }
+      final angle = math.atan2(_velocity.y, _velocity.x);
+      _facingAngleRadians = angle;
+      _velocity.setValues(
+        math.cos(angle) * nextSpeed,
+        math.sin(angle) * nextSpeed,
       );
-      if (state == MovementState.idle) {
-        state = _config.hero.alwaysRun
-            ? MovementState.running
-            : MovementState.walking;
-      }
+      state = MovementState.braking;
+      return _velocity * dt;
     }
 
-    return _momentumVelocity * dt;
+    final wishAngle = wishDir.angleRadians;
+
+    // 2. Starting from standstill -> launch cleanly in the held WASD direction
+    if (speed < _standstillSpeedEpsilon) {
+      _continuousTurnDegrees = 0.0;
+      _lastTurnSign = 0;
+      _facingAngleRadians = wishAngle;
+      final nextSpeed = math.min(
+        effectiveBaseRun,
+        speed + mv.baseAcceleration * dt,
+      );
+      _velocity.setValues(
+        math.cos(wishAngle) * nextSpeed,
+        math.sin(wishAngle) * nextSpeed,
+      );
+      state = MovementState.moving;
+      if (nextSpeed > peakSpeed) peakSpeed = nextSpeed;
+      return _velocity * dt;
+    }
+
+    final velAngle = math.atan2(_velocity.y, _velocity.x);
+    final diff = normalizeAngleRadians(wishAngle - velAngle);
+    final absDiff = diff.abs();
+
+    // 3. Opposite direction rear cone (135°..180°) -> rapid brake, then launch in new direction!
+    if (absDiff >= _rearBrakeThresholdRad) {
+      _continuousTurnDegrees = 0.0;
+      _lastTurnSign = 0;
+      final brakeDecel = mv.oppositeBrakeDeceleration;
+      final brakeDrop = brakeDecel * dt;
+      if (brakeDecel > 0.0 && speed <= brakeDrop + _standstillSpeedEpsilon) {
+        // Finished braking within this step -> immediately flip to the new direction!
+        final timeToStop = brakeDecel > 1e-6 ? (speed / brakeDecel) : 0.0;
+        final leftoverDt = math.max(0.0, dt - timeToStop);
+        _facingAngleRadians = wishAngle;
+        final launchSpeed = math.min(
+          effectiveBaseRun,
+          mv.baseAcceleration * leftoverDt,
+        );
+        _velocity.setValues(
+          math.cos(wishAngle) * launchSpeed,
+          math.sin(wishAngle) * launchSpeed,
+        );
+        state = launchSpeed > 1.0 ? MovementState.moving : MovementState.braking;
+        return _velocity * leftoverDt;
+      }
+
+      final nextSpeed = math.max(0.0, speed - brakeDrop);
+      _facingAngleRadians = velAngle;
+      _velocity.setValues(
+        math.cos(velAngle) * nextSpeed,
+        math.sin(velAngle) * nextSpeed,
+      );
+      state = MovementState.braking;
+      return _velocity * dt;
+    }
+
+    // 4. Forward or carving turn (< 135°):
+    //    Rotate smoothly toward wishAngle at a speed-dependent turn rate.
+    final turnRateDeg = _turnRateDegForSpeed(speed, baseRunSpeed: baseRun);
+    final maxTurnRad = (turnRateDeg * math.pi / 180.0) * dt;
+
+    final double appliedTurnRad;
+    final double nextAngle;
+    if (absDiff <= _alignedAngleEpsilonRad) {
+      appliedTurnRad = 0.0;
+      nextAngle = wishAngle;
+    } else if (absDiff <= maxTurnRad) {
+      appliedTurnRad = diff;
+      nextAngle = wishAngle;
+    } else {
+      appliedTurnRad = (diff >= 0.0 ? 1.0 : -1.0) * maxTurnRad;
+      nextAngle = normalizeAngleRadians(velAngle + appliedTurnRad);
+    }
+
+    final turnedDeg = appliedTurnRad.abs() * (180.0 / math.pi);
+    final isActivelyTurning = turnedDeg > 1e-4;
+
+    var nextSpeed = speed;
+
+    // Ramp up to regular run speed if currently below it
+    if (nextSpeed < effectiveBaseRun) {
+      nextSpeed = math.min(
+        effectiveBaseRun,
+        nextSpeed + mv.baseAcceleration * dt,
+      );
+    }
+
+    if (isActivelyTurning && !capToRunSpeed && !applyOffTrackFriction) {
+      // Track continuous same-direction turn arc to reward committed carves
+      // (W+A <-> W+D) and suppress rapid A/D jitter spamming!
+      final turnSign = appliedTurnRad >= 0.0 ? 1 : -1;
+      if (turnSign != _lastTurnSign) {
+        _continuousTurnDegrees = 0.0;
+        _lastTurnSign = turnSign;
+      }
+      final prevArcDeg = _continuousTurnDegrees;
+      _continuousTurnDegrees += turnedDeg;
+
+      // Evaluate midpoint of this frame's turn slice on the commitment ramp [0..1]
+      final double commitFactor;
+      if (mv.turnCommitFullDegrees <= 1e-4 ||
+          mv.turnCommitRampExponent <= 1e-4) {
+        commitFactor = 1.0;
+      } else {
+        final midArcDeg = prevArcDeg + turnedDeg * 0.5;
+        final progress =
+            (midArcDeg / mv.turnCommitFullDegrees).clamp(0.0, 1.0);
+        commitFactor =
+            math.pow(progress, mv.turnCommitRampExponent).toDouble();
+      }
+
+      // Direction vector is actively rotating -> accelerate continuously by X%!
+      // Higher speed => lower X% (diminishing returns).
+      final effectiveBoostPct = _turnBoostPercentForSpeed(
+        nextSpeed,
+        baseRunSpeed: baseRun,
+      );
+      if (effectiveBoostPct > 0.0 && commitFactor > 0.0) {
+        final boostFrac =
+            (effectiveBoostPct / 100.0) * (turnedDeg / 45.0) * commitFactor;
+        final boostReference = mv.boostFromBaseSpeed ? baseRun : nextSpeed;
+        nextSpeed = math.min(
+          maxAllowedSpeed,
+          nextSpeed + boostReference * boostFrac,
+        );
+      }
+      state = effectiveBoostPct > 0.0
+          ? MovementState.boosting
+          : MovementState.moving;
+    } else {
+      // Moving straight without rotation (or capped): reset committed turn arc
+      // and decay excess speed above runSpeed over time!
+      _continuousTurnDegrees = 0.0;
+      _lastTurnSign = 0;
+      if (nextSpeed > effectiveBaseRun) {
+        nextSpeed = math.max(
+          effectiveBaseRun,
+          nextSpeed - mv.straightExcessDecayPerSecond * dt,
+        );
+      }
+      state = MovementState.moving;
+    }
+
+    if (nextSpeed > maxAllowedSpeed) {
+      nextSpeed = maxAllowedSpeed;
+    }
+
+    _facingAngleRadians = nextAngle;
+    _velocity.setValues(
+      math.cos(nextAngle) * nextSpeed,
+      math.sin(nextAngle) * nextSpeed,
+    );
+
+    if (nextSpeed > peakSpeed) {
+      peakSpeed = nextSpeed;
+    }
+
+    return _velocity * dt;
   }
 }
