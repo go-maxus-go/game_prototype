@@ -17,6 +17,11 @@ hero:
   invulnerabilitySeconds: 0.35
 
 movement:
+  # Instant combat footwork at 1.0x runSpeed ramps over sprintRampSeconds up to
+  # sprintThresholdMultiplier (default 1.333 = 400 px/s at 300 runSpeed), then
+  # engages full Newtonian circular-grip + carving physics above that threshold.
+  sprintThresholdMultiplier: 1.333
+  sprintRampSeconds: 1.5
   # Physical hero mass (kg) and propulsion force (N); base linear acceleration = (force / mass) * 100 px/s^2
   heroMass: 100.0
   heroForce: 2000.0
@@ -53,7 +58,7 @@ raceTrack:
 combo:
   # Multiplicative speed increase per combo hit:
   # duration = baseDuration / (1 + speedIncreasePercent / 100)^comboCount
-  speedIncreasePercent: 12.0
+  speedIncreasePercent: 14.997
   specialEveryNthHit: 3
   # If true, predefined weapon combos (e.g. JJL, LKJJJ) can be entered early and auto-chained on hit.
   allowEarlyComboBuffer: true
@@ -269,7 +274,7 @@ abilities:
   energyRegenPerSecond: 1.5
   energyOnKill: 5.0
   fireChakram:
-    energyCost: 10.0
+    energyCost: 5.0
     damageMaxHpPercentPerSecond: 5.0
     ensnaredDamageMaxHpPercentPerSecond: 10.0
     speedRunMultiplier: 2.0
@@ -277,51 +282,51 @@ abilities:
     hoverDurationSeconds: 5.0
     radiusHeroMultiplier: 2.0
   fireSpirit:
-    energyCost: 15.0
-    damagePerSecond: 50.0
+    energyCost: 5.0
+    damagePerSecond: 10.0
     speedRunMultiplier: 1.0
     maxDistanceScreenFraction: 0.5
     radiusHeroMultiplier: 1.35
   fireChain:
-    energyCost: 25.0
-    damagePerSecond: 100.0
+    energyCost: 10.0
+    damagePerSecond: 10.0
     durationSeconds: 2.0
     attackSpeedSlowPercent: 50.0
     radiusSwordRangeMultiplier: 1.0
   fireShield:
-    energyCost: 20.0
-    damagePerSecond: 30.0
-    absorbDamage: 300.0
+    energyCost: 40.0
+    damagePerSecond: 5.0
+    absorbDamage: 200.0
     durationSeconds: 20.0
     radiusSwordRangeMultiplier: 1.0
   sonicSet:
     maxRedEnergy: 100.0
-    redEnergyDecayPerSecond: 0.1
+    redEnergyDecayPerSecond: 0.048
     ultraSonicDash:
-      energyCost: 10.0
-      redEnergyGain: 2.0
+      energyCost: 5.0
+      redEnergyGain: 3.0
       dashDistanceMultiplier: 1.5
-      dashSpeedMultiplier: 1.977
-      holdRunSpeedMultiplier: 2.5
-      holdEnergyCostPerSecond: 1.0
-      holdTurnRateDegreesPerSecond: 135.0
+      dashSpeedMultiplier: 1.497
+      holdRunSpeedMultiplier: 3.33
+      holdEnergyCostPerSecond: 1.001
+      holdTurnRateDegreesPerSecond: 270.0
       bumpKnockbackDistance: 140.0
       bumpCooldownSeconds: 0.35
     ultraSonicClap:
-      energyCost: 20.0
+      energyCost: 10.0
       redEnergyGain: 4.0
       durationSeconds: 4.0
-      damageTakenBonusPercent: 50.0
+      damageTakenBonusPercent: 31.0
       radiusSpearRangeMultiplier: 1.0
     kineticArmor:
-      energyCost: 30.0
+      energyCost: 20.0
       durationSeconds: 20.0
       redEnergyOnHit: 1.0
-      redEnergyOnDashBump: 1.0
-      maxDamageReductionPercent: 80.0
+      redEnergyOnDashBump: 1.5
+      maxDamageReductionPercent: 95.0
     overcharge:
       energyCost: 30.0
       minRedEnergyRequired: 95.0
       durationSeconds: 30.0
-      moveSpeedBonusPercent: 100.0
-      attackSpeedBonusPercent: 100.0
+      moveSpeedBonusPercent: 50.0
+      attackSpeedBonusPercent: 50.0

@@ -1142,9 +1142,9 @@ enum AbilitySlot {
 
 class FireShieldConfig {
   const FireShieldConfig({
-    this.energyCost = 20.0,
-    this.damagePerSecond = 30.0,
-    this.absorbDamage = 300.0,
+    this.energyCost = 40.0,
+    this.damagePerSecond = 5.0,
+    this.absorbDamage = 200.0,
     this.durationSeconds = 20.0,
     this.radiusSwordRangeMultiplier = 1.0,
   });
@@ -1211,7 +1211,7 @@ class FireShieldConfig {
 
 class FireChakramConfig {
   const FireChakramConfig({
-    this.energyCost = 10.0,
+    this.energyCost = 5.0,
     this.damageMaxHpPercentPerSecond = 5.0,
     this.ensnaredDamageMaxHpPercentPerSecond = 10.0,
     this.speedRunMultiplier = 2.0,
@@ -1312,8 +1312,8 @@ class FireChakramConfig {
 
 class FireChainConfig {
   const FireChainConfig({
-    this.energyCost = 25.0,
-    this.damagePerSecond = 100.0,
+    this.energyCost = 10.0,
+    this.damagePerSecond = 10.0,
     this.durationSeconds = 2.0,
     this.attackSpeedSlowPercent = 50.0,
     this.radiusSwordRangeMultiplier = 1.0,
@@ -1387,8 +1387,8 @@ class FireChainConfig {
 
 class FireSpiritConfig {
   const FireSpiritConfig({
-    this.energyCost = 15.0,
-    this.damagePerSecond = 50.0,
+    this.energyCost = 5.0,
+    this.damagePerSecond = 10.0,
     this.speedRunMultiplier = 1.0,
     this.maxDistanceScreenFraction = 0.5,
     this.radiusHeroMultiplier = 1.35,
@@ -1460,13 +1460,13 @@ class FireSpiritConfig {
 
 class UltraSonicDashConfig {
   const UltraSonicDashConfig({
-    this.energyCost = 10.0,
-    this.redEnergyGain = 2.0,
+    this.energyCost = 5.0,
+    this.redEnergyGain = 3.0,
     this.dashDistanceMultiplier = 1.5,
-    this.dashSpeedMultiplier = 1.977,
-    this.holdRunSpeedMultiplier = 2.5,
-    this.holdEnergyCostPerSecond = 1.0,
-    this.holdTurnRateDegreesPerSecond = 135.0,
+    this.dashSpeedMultiplier = 1.497,
+    this.holdRunSpeedMultiplier = 3.33,
+    this.holdEnergyCostPerSecond = 1.001,
+    this.holdTurnRateDegreesPerSecond = 270.0,
     this.bumpKnockbackDistance = 140.0,
     this.bumpCooldownSeconds = 0.35,
   });
@@ -1499,7 +1499,7 @@ class UltraSonicDashConfig {
           (dashDistanceMultiplier ?? this.dashDistanceMultiplier)
               .clamp(0.5, 5.0),
       dashSpeedMultiplier: (dashSpeedMultiplier ?? this.dashSpeedMultiplier)
-          .clamp(1.0, 12.0),
+          .clamp(0.5, 12.0),
       holdRunSpeedMultiplier:
           (holdRunSpeedMultiplier ?? this.holdRunSpeedMultiplier)
               .clamp(1.0, 6.0),
@@ -1543,7 +1543,7 @@ class UltraSonicDashConfig {
         map,
         'dashSpeedMultiplier',
         fallback.dashSpeedMultiplier,
-        min: 1.0,
+        min: 0.5,
         max: 12.0,
       ),
       holdRunSpeedMultiplier: _readDouble(
@@ -1585,10 +1585,10 @@ class UltraSonicDashConfig {
 
 class UltraSonicClapConfig {
   const UltraSonicClapConfig({
-    this.energyCost = 20.0,
+    this.energyCost = 10.0,
     this.redEnergyGain = 4.0,
     this.durationSeconds = 4.0,
-    this.damageTakenBonusPercent = 50.0,
+    this.damageTakenBonusPercent = 31.0,
     this.radiusSpearRangeMultiplier = 1.0,
   });
 
@@ -1659,11 +1659,11 @@ class UltraSonicClapConfig {
 
 class KineticArmorConfig {
   const KineticArmorConfig({
-    this.energyCost = 30.0,
+    this.energyCost = 20.0,
     this.durationSeconds = 20.0,
     this.redEnergyOnHit = 1.0,
-    this.redEnergyOnDashBump = 1.0,
-    this.maxDamageReductionPercent = 80.0,
+    this.redEnergyOnDashBump = 1.5,
+    this.maxDamageReductionPercent = 95.0,
   });
 
   final double energyCost;
@@ -1734,8 +1734,8 @@ class OverchargeConfig {
     this.energyCost = 30.0,
     this.minRedEnergyRequired = 95.0,
     this.durationSeconds = 30.0,
-    this.moveSpeedBonusPercent = 100.0,
-    this.attackSpeedBonusPercent = 100.0,
+    this.moveSpeedBonusPercent = 50.0,
+    this.attackSpeedBonusPercent = 50.0,
   });
 
   final double energyCost;
@@ -1809,7 +1809,7 @@ class OverchargeConfig {
 class SonicAbilitiesConfig {
   const SonicAbilitiesConfig({
     this.maxRedEnergy = 100.0,
-    this.redEnergyDecayPerSecond = 0.1,
+    this.redEnergyDecayPerSecond = 0.048,
     this.ultraSonicDash = const UltraSonicDashConfig(),
     this.ultraSonicClap = const UltraSonicClapConfig(),
     this.kineticArmor = const KineticArmorConfig(),
@@ -1973,6 +1973,8 @@ class AbilitiesConfig {
 
 class MovementConfig {
   const MovementConfig({
+    this.sprintThresholdMultiplier = 1.333,
+    this.sprintRampSeconds = 1.5,
     this.heroMass = 100.0,
     this.heroForce = 2000.0,
     this.frictionCoefficient = 0.901,
@@ -1987,6 +1989,15 @@ class MovementConfig {
     this.offTrackDragPerSecond = 2.8,
     this.offTrackMaxSpeedRunMultiplier = 0.65,
   });
+
+  /// Speed multiplier (relative to hero.runSpeed) where instant combat movement
+  /// finishes ramping and engages full Newtonian circular-grip momentum physics.
+  /// Default 1.333 (= 400 px/s at 300 px/s runSpeed).
+  final double sprintThresholdMultiplier;
+
+  /// Seconds of holding a forward direction (0° or 45° adjustments) to ramp
+  /// linearly from 1.0x runSpeed up to [sprintThresholdMultiplier].
+  final double sprintRampSeconds;
 
   final double heroMass;
   final double heroForce;
@@ -2007,6 +2018,8 @@ class MovementConfig {
       (heroForce / (heroMass > 1.0 ? heroMass : 1.0)) * 100.0;
 
   MovementConfig copyWith({
+    double? sprintThresholdMultiplier,
+    double? sprintRampSeconds,
     double? heroMass,
     double? heroForce,
     double? frictionCoefficient,
@@ -2022,6 +2035,15 @@ class MovementConfig {
     double? offTrackMaxSpeedRunMultiplier,
   }) {
     return MovementConfig(
+      sprintThresholdMultiplier:
+          (sprintThresholdMultiplier ?? this.sprintThresholdMultiplier).clamp(
+            1.0,
+            2.5,
+          ),
+      sprintRampSeconds: (sprintRampSeconds ?? this.sprintRampSeconds).clamp(
+        0.0,
+        5.0,
+      ),
       heroMass: (heroMass ?? this.heroMass).clamp(1.0, 1000.0),
       heroForce: (heroForce ?? this.heroForce).clamp(0.0, 100000.0),
       frictionCoefficient: (frictionCoefficient ?? this.frictionCoefficient)
@@ -2078,6 +2100,20 @@ class MovementConfig {
   ) {
     if (map == null) return fallback;
     return MovementConfig(
+      sprintThresholdMultiplier: _readDouble(
+        map,
+        'sprintThresholdMultiplier',
+        fallback.sprintThresholdMultiplier,
+        min: 1.0,
+        max: 2.5,
+      ),
+      sprintRampSeconds: _readDouble(
+        map,
+        'sprintRampSeconds',
+        fallback.sprintRampSeconds,
+        min: 0.0,
+        max: 5.0,
+      ),
       heroMass: _readDouble(
         map,
         'heroMass',
@@ -2346,7 +2382,7 @@ class GameConfig {
         invulnerabilitySeconds: 0.35,
       ),
       combo: ComboConfig(
-        speedIncreasePercent: 12.0,
+        speedIncreasePercent: 14.997,
         specialEveryNthHit: 3,
         allowEarlyComboBuffer: true,
         skipReturnOnCombo: true,
@@ -2674,6 +2710,8 @@ hero:
   invulnerabilitySeconds: ${_fmt(hero.invulnerabilitySeconds)}
 
 movement:
+  sprintThresholdMultiplier: ${_fmt(movement.sprintThresholdMultiplier)}
+  sprintRampSeconds: ${_fmt(movement.sprintRampSeconds)}
   heroMass: ${_fmt(movement.heroMass)}
   heroForce: ${_fmt(movement.heroForce)}
   frictionCoefficient: ${_fmt(movement.frictionCoefficient)}

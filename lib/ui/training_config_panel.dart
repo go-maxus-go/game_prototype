@@ -213,7 +213,7 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
           accent: const Color(0xFF34D399),
           children: [
             _sliderRow(
-              label: 'Regular Run Speed (Base Cap for F/m)',
+              label: 'Regular Run Speed (Instant Combat Speed)',
               valueText: '${cfg.hero.runSpeed.round()} px/s',
               value: cfg.hero.runSpeed.clamp(100.0, 1000.0),
               min: 100.0,
@@ -221,6 +221,33 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   hero: cfg.hero.copyWith(runSpeed: v.roundToDouble()),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Momentum Threshold (x Run Speed -> Physics)',
+              valueText:
+                  '${cfg.movement.sprintThresholdMultiplier.toStringAsFixed(2)}x (${(cfg.hero.runSpeed * cfg.movement.sprintThresholdMultiplier).round()} px/s)',
+              value: cfg.movement.sprintThresholdMultiplier.clamp(1.0, 2.5),
+              min: 1.0,
+              max: 2.5,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(sprintThresholdMultiplier: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Sprint Ramp Time (1.0x -> Threshold)',
+              valueText: cfg.movement.sprintRampSeconds <= 0.05
+                  ? 'INSTANT (0.0s)'
+                  : '${cfg.movement.sprintRampSeconds.toStringAsFixed(2)}s',
+              value: cfg.movement.sprintRampSeconds.clamp(0.0, 4.0),
+              min: 0.0,
+              max: 4.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(sprintRampSeconds: v),
                 ),
               ),
             ),
@@ -741,12 +768,12 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: '[U] Sonic Dash Speed',
+              label: '[U] Sonic Dash Speed (Press U)',
               valueText:
-                  '${cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier.toStringAsFixed(2)}x spd • ${cfg.abilities.sonicSet.ultraSonicDash.dashDistanceMultiplier.toStringAsFixed(1)}x dist',
+                  '${cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier.toStringAsFixed(2)}x (${((cfg.hero.dashDistance / (cfg.hero.dashDuration > 0.01 ? cfg.hero.dashDuration : 0.01)) * cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier).round()} px/s)',
               value: cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier
-                  .clamp(1.0, 12.0),
-              min: 1.0,
+                  .clamp(0.5, 12.0),
+              min: 0.5,
               max: 12.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
@@ -760,9 +787,99 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
+              label: '[U] Sonic Dash Distance (Press U)',
+              valueText:
+                  '${cfg.abilities.sonicSet.ultraSonicDash.dashDistanceMultiplier.toStringAsFixed(2)}x (${(cfg.hero.dashDistance * cfg.abilities.sonicSet.ultraSonicDash.dashDistanceMultiplier).round()} px)',
+              value: cfg
+                  .abilities
+                  .sonicSet
+                  .ultraSonicDash
+                  .dashDistanceMultiplier
+                  .clamp(0.5, 5.0),
+              min: 0.5,
+              max: 5.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
+                          .copyWith(dashDistanceMultiplier: v),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Sonic Dash Redline Gain',
+              valueText:
+                  '+${cfg.abilities.sonicSet.ultraSonicDash.redEnergyGain.toStringAsFixed(1)} RED',
+              value: cfg.abilities.sonicSet.ultraSonicDash.redEnergyGain.clamp(
+                0.0,
+                30.0,
+              ),
+              min: 0.0,
+              max: 30.0,
+              divisions: 60,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
+                          .copyWith(redEnergyGain: v),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Hold Sonic Run Speed (Hold U)',
+              valueText:
+                  '${cfg.abilities.sonicSet.ultraSonicDash.holdRunSpeedMultiplier.toStringAsFixed(2)}x (${(cfg.hero.runSpeed * cfg.abilities.sonicSet.ultraSonicDash.holdRunSpeedMultiplier).round()} px/s)',
+              value: cfg
+                  .abilities
+                  .sonicSet
+                  .ultraSonicDash
+                  .holdRunSpeedMultiplier
+                  .clamp(1.0, 6.0),
+              min: 1.0,
+              max: 6.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
+                          .copyWith(holdRunSpeedMultiplier: v),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Hold Sonic Run Turn Rate (Hold U)',
+              valueText:
+                  '${cfg.abilities.sonicSet.ultraSonicDash.holdTurnRateDegreesPerSecond.round()}°/s',
+              value: cfg.abilities.sonicSet.ultraSonicDash
+                  .holdTurnRateDegreesPerSecond
+                  .clamp(45.0, 360.0),
+              min: 45.0,
+              max: 360.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
+                          .copyWith(
+                            holdTurnRateDegreesPerSecond: v.roundToDouble(),
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
               label: '[U] Hold Sonic Run Energy / sec',
               valueText:
-                  '${cfg.abilities.sonicSet.ultraSonicDash.holdEnergyCostPerSecond.toStringAsFixed(1)} EN/s',
+                  '${cfg.abilities.sonicSet.ultraSonicDash.holdEnergyCostPerSecond.toStringAsFixed(2)} EN/s',
               value: cfg.abilities.sonicSet.ultraSonicDash
                   .holdEnergyCostPerSecond
                   .clamp(0.0, 10.0),
@@ -774,28 +891,6 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                     sonicSet: cfg.abilities.sonicSet.copyWith(
                       ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
                           .copyWith(holdEnergyCostPerSecond: v),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: '[U] Hold Sonic Run Speed / Turn Rate',
-              valueText:
-                  '${cfg.abilities.sonicSet.ultraSonicDash.holdRunSpeedMultiplier.toStringAsFixed(1)}x • ${cfg.abilities.sonicSet.ultraSonicDash.holdTurnRateDegreesPerSecond.round()}°/s',
-              value: cfg.abilities.sonicSet.ultraSonicDash
-                  .holdTurnRateDegreesPerSecond
-                  .clamp(45.0, 270.0),
-              min: 45.0,
-              max: 270.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  abilities: cfg.abilities.copyWith(
-                    sonicSet: cfg.abilities.sonicSet.copyWith(
-                      ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
-                          .copyWith(
-                            holdTurnRateDegreesPerSecond: v.roundToDouble(),
-                          ),
                     ),
                   ),
                 ),
@@ -817,6 +912,28 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                     sonicSet: cfg.abilities.sonicSet.copyWith(
                       ultraSonicClap: cfg.abilities.sonicSet.ultraSonicClap
                           .copyWith(energyCost: v.roundToDouble()),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[I] Sonic Clap Redline Gain',
+              valueText:
+                  '+${cfg.abilities.sonicSet.ultraSonicClap.redEnergyGain.toStringAsFixed(1)} RED',
+              value: cfg.abilities.sonicSet.ultraSonicClap.redEnergyGain.clamp(
+                0.0,
+                30.0,
+              ),
+              min: 0.0,
+              max: 30.0,
+              divisions: 60,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicClap: cfg.abilities.sonicSet.ultraSonicClap
+                          .copyWith(redEnergyGain: v),
                     ),
                   ),
                 ),
@@ -858,6 +975,48 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                     sonicSet: cfg.abilities.sonicSet.copyWith(
                       kineticArmor: cfg.abilities.sonicSet.kineticArmor
                           .copyWith(energyCost: v.roundToDouble()),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[O] Kinetic Armor Redline / Hit',
+              valueText:
+                  '+${cfg.abilities.sonicSet.kineticArmor.redEnergyOnHit.toStringAsFixed(1)} RED',
+              value: cfg.abilities.sonicSet.kineticArmor.redEnergyOnHit.clamp(
+                0.0,
+                20.0,
+              ),
+              min: 0.0,
+              max: 20.0,
+              divisions: 40,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      kineticArmor: cfg.abilities.sonicSet.kineticArmor
+                          .copyWith(redEnergyOnHit: v),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[O] Kinetic Armor Redline / Dash Bump',
+              valueText:
+                  '+${cfg.abilities.sonicSet.kineticArmor.redEnergyOnDashBump.toStringAsFixed(1)} RED',
+              value: cfg.abilities.sonicSet.kineticArmor.redEnergyOnDashBump
+                  .clamp(0.0, 20.0),
+              min: 0.0,
+              max: 20.0,
+              divisions: 40,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      kineticArmor: cfg.abilities.sonicSet.kineticArmor
+                          .copyWith(redEnergyOnDashBump: v),
                     ),
                   ),
                 ),

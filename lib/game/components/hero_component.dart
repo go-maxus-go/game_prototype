@@ -116,6 +116,8 @@ class HeroComponent extends PositionComponent {
   double _healFlashTimer = 0.0;
   double _animTime = 0.0;
   double _dashGhostCooldown = 0.0;
+  bool _wasInMomentumMode = false;
+  double _momentumEngageFlashTimer = 0.0;
   int _lastHitSfxSwingId = -1;
   String _cachedComboBadge = '';
   bool _cachedComboSpecial = false;
@@ -152,6 +154,9 @@ class HeroComponent extends PositionComponent {
       ui.BlendMode.srcATop,
     );
   static final ui.Paint _ringPaint = ui.Paint()..style = ui.PaintingStyle.stroke;
+  static final ui.Paint _momentumStreakPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeCap = ui.StrokeCap.round;
   static final ui.Paint _badgeBgPaint = ui.Paint()
     ..color = const Color(0xCC0B0F19);
   static final ui.Paint _badgeBorderPaint = ui.Paint()
@@ -989,6 +994,18 @@ class HeroComponent extends PositionComponent {
       );
     }
 
+    final inMomentumNow = movement.isInMomentumMode;
+    if (inMomentumNow && !_wasInMomentumMode) {
+      _momentumEngageFlashTimer = 0.35;
+    }
+    _wasInMomentumMode = inMomentumNow;
+    if (_momentumEngageFlashTimer > 0.0) {
+      _momentumEngageFlashTimer = math.max(
+        0.0,
+        _momentumEngageFlashTimer - dt,
+      );
+    }
+
     _animTime += dt;
     final newP = position.y.round();
     if (priority != newP) priority = newP;
@@ -1261,7 +1278,10 @@ class HeroComponent extends PositionComponent {
       ..color = weaponColor.withValues(alpha: 0.45);
     canvas.drawOval(_auraOvalRect, _ringPaint);
 
-    // Clean directional movement/aim arrow at hero's feet (no extra movement VFX)
+    // Sprint ramp arc, momentum-engage wind burst, and momentum wind trails
+    _renderMomentumCue(canvas);
+
+    // Clean directional movement/aim arrow at hero's feet
     _renderMovementDirectionArrow(canvas, weaponColor);
 
     // Render Fire Shield ground burn zone behind hero when active
@@ -1370,6 +1390,73 @@ class HeroComponent extends PositionComponent {
           : const Color(0xFF38BDF8);
       canvas.drawRRect(rrect, _badgeBorderPaint);
       p.paint(canvas, Offset(-p.width * 0.5, topY - p.height * 0.5));
+    }
+  }
+
+  void _renderMomentumCue(ui.Canvas canvas) {
+    // 1. Subtle amber arc around feet while ramping 1.0x -> momentum threshold
+    if (!movement.isInMomentumMode &&
+        movement.state == MovementState.ramping &&
+        movement.sprintRampProgress > 0.01) {
+      final sweep = math.pi * 2.0 * movement.sprintRampProgress.clamp(0.0, 1.0);
+      _ringPaint
+        ..strokeWidth = 2.4
+        ..color = const Color(0xDDFBBF24);
+      canvas.drawArc(_auraOvalRect, -math.pi * 0.5, sweep, false, _ringPaint);
+    }
+
+    // 2. Crisp expanding wind ring the instant Momentum Physics unlocks!
+    if (_momentumEngageFlashTimer > 0.0) {
+      final t = (1.0 - (_momentumEngageFlashTimer / 0.35)).clamp(0.0, 1.0);
+      final rx = 22.0 + 34.0 * t;
+      final ry = 15.0 + 22.0 * t;
+      _ringPaint
+        ..strokeWidth = 3.0 * (1.0 - t * 0.6)
+        ..color = const Color(0xFF38BDF8).withValues(alpha: (1.0 - t) * 0.85);
+      canvas.drawOval(
+        ui.Rect.fromCenter(
+          center: ui.Offset.zero,
+          width: rx * 2,
+          height: ry * 2,
+        ),
+        _ringPaint,
+      );
+    }
+
+    // 3. Clean wind streaks trailing behind the hero while in Momentum mode
+    if (movement.isInMomentumMode && movement.currentSpeed > 12.0) {
+      final isBoosting = movement.state == MovementState.boosting;
+      final backAngle = movement.facingAngleRadians + math.pi;
+      final dx = math.cos(backAngle);
+      final dy = math.sin(backAngle);
+      final px = -dy;
+      final py = dx;
+      final baseSpeed = math.max(1.0, configGetter().hero.runSpeed);
+      final speedScale = (movement.currentSpeed / baseSpeed).clamp(1.0, 4.0);
+      final len = (isBoosting ? 24.0 : 16.0) + (speedScale - 1.0) * 10.0;
+      final baseColor = isBoosting
+          ? const Color(0xFF4ADE80)
+          : const Color(0xFF38BDF8);
+
+      for (final lane in const [-1.0, 0.0, 1.0]) {
+        final phase = ((_animTime * 9.0 + lane * 0.37) % 1.0);
+        final startDist = 14.0 + phase * 10.0;
+        final side = lane * 11.0;
+        final sx = dx * startDist + px * side;
+        final sy = dy * startDist + py * side - 8.0;
+        final ex = sx + dx * len;
+        final ey = sy + dy * len;
+        _momentumStreakPaint
+          ..strokeWidth = lane == 0.0 ? 2.4 : 1.7
+          ..color = baseColor.withValues(
+            alpha: (isBoosting ? 0.72 : 0.48) * (1.0 - phase * 0.45),
+          );
+        canvas.drawLine(
+          ui.Offset(sx, sy),
+          ui.Offset(ex, ey),
+          _momentumStreakPaint,
+        );
+      }
     }
   }
 

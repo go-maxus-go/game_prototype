@@ -979,6 +979,8 @@ class GameHudOverlay extends StatelessWidget {
               snap.movementState.label,
               switch (snap.movementState) {
                 MovementState.boosting => const Color(0xFF4ADE80),
+                MovementState.cruising => const Color(0xFF38BDF8),
+                MovementState.ramping => const Color(0xFFFBBF24),
                 MovementState.braking => const Color(0xFFF87171),
                 MovementState.moving => const Color(0xFF67E8F9),
                 MovementState.idle => const Color(0xFF94A3B8),
@@ -1338,6 +1340,14 @@ class GameHudOverlay extends StatelessWidget {
       MovementState.moving => (
         const Color(0xFF67E8F9),
         const Color(0x3306B6D4),
+      ),
+      MovementState.ramping => (
+        const Color(0xFFFBBF24),
+        const Color(0x33F59E0B),
+      ),
+      MovementState.cruising => (
+        const Color(0xFF38BDF8),
+        const Color(0x330EA5E9),
       ),
       MovementState.boosting => (
         const Color(0xFF4ADE80),

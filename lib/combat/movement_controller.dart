@@ -8,6 +8,8 @@ import 'combat_controller.dart';
 enum MovementState {
   idle('IDLE'),
   moving('RUN'),
+  ramping('RAMP'),
+  cruising('CRUISE'),
   boosting('CIRCLE+'),
   braking('BRAKE');
 
@@ -79,6 +81,9 @@ class HeroMovementController {
 
   /// Rear braking cone threshold (135°..180°; 134° guards float rounding on exact 135°).
   static const double _rearBrakeThresholdRad = 134.0 * (math.pi / 180.0);
+
+  /// Max direction adjustment during sprint ramp that keeps ramp progress (45° turns).
+  static const double _rampKeepTurnMaxRad = 55.0 * (math.pi / 180.0);
   static const double _standstillSpeedEpsilon = 12.0;
   static const double _alignedAngleEpsilonRad = 0.25 * (math.pi / 180.0);
 
@@ -97,6 +102,19 @@ class HeroMovementController {
 
   double peakSpeed = 0.0;
   bool isOnOffTrackRough = false;
+
+  // Combat / Ramp -> Momentum Physics mode tracking:
+  // - Below momentumThresholdSpeed: instant start, instant stop, instant 8-way direction snap.
+  //   Holding a forward direction (including forgiving 45° adjustments) ramps 1.0x -> threshold
+  //   over sprintRampSeconds.
+  // - At/above momentumThresholdSpeed: full Newtonian circular-grip + carving physics!
+  bool _inMomentumMode = false;
+  double _sprintRampProgress = 0.0;
+
+  bool get isInMomentumMode => _inMomentumMode;
+  double get sprintRampProgress => _sprintRampProgress;
+  double get momentumThresholdSpeed =>
+      _baseRunSpeed * _config.movement.sprintThresholdMultiplier;
 
   // Anti-spam continuous same-direction turn arc tracker (+1 CW, -1 CCW).
   // Resets on reversing turn direction or straightening out:
@@ -187,6 +205,8 @@ class HeroMovementController {
     _heldMask = 0;
     _velocity.setZero();
     isOnOffTrackRough = false;
+    _inMomentumMode = false;
+    _sprintRampProgress = 0.0;
     _continuousTurnDegrees = 0.0;
     _lastTurnSign = 0;
     if (facingAngleRadians != null) {
@@ -203,11 +223,15 @@ class HeroMovementController {
     _continuousTurnDegrees = 0.0;
     _lastTurnSign = 0;
     if (stopCompletely) {
+      _inMomentumMode = false;
+      _sprintRampProgress = 0.0;
       _velocity.setZero();
       state = MovementState.idle;
       return;
     }
     if (clampToRunSpeed) {
+      _inMomentumMode = false;
+      _sprintRampProgress = 0.0;
       final base = _baseRunSpeed;
       final spd = _velocity.length;
       if (spd > base && spd > 1e-6) {
@@ -234,10 +258,17 @@ class HeroMovementController {
     final diffSq = (desiredDelta - actualDelta).length2;
     if (diffSq > 0.25) {
       _velocity.setFrom(actualDelta / dt);
-      if (_velocity.length2 > 1.0) {
+      final postSpeed = _velocity.length;
+      if (postSpeed > 1.0) {
         _facingAngleRadians = math.atan2(_velocity.y, _velocity.x);
+        if (_inMomentumMode && postSpeed < momentumThresholdSpeed * 0.9) {
+          _inMomentumMode = false;
+          _sprintRampProgress = 0.0;
+        }
       } else {
         _velocity.setZero();
+        _inMomentumMode = false;
+        _sprintRampProgress = 0.0;
         if (heldDirection == null) {
           state = MovementState.idle;
         }
@@ -272,7 +303,8 @@ class HeroMovementController {
     );
   }
 
-  /// Advances physical mass/force + no-slip circle grip + cheating locomotion by [dt].
+  /// Advances hybrid Combat Footwork (instant 1.0x + forgiving 45° ramp) and
+  /// Newtonian Circular-Grip Momentum Physics (above sprintThresholdMultiplier).
   /// Returns the displacement vector (`velocity * dt`) to apply.
   Vector2 update(
     double dt, {
@@ -283,8 +315,13 @@ class HeroMovementController {
     if (dt <= 0.0) return Vector2.zero();
 
     if (movementLocked) {
-      if (_velocity.length2 > 0.0 || state != MovementState.idle) {
+      if (_velocity.length2 > 0.0 ||
+          state != MovementState.idle ||
+          _inMomentumMode ||
+          _sprintRampProgress > 0.0) {
         _velocity.setZero();
+        _inMomentumMode = false;
+        _sprintRampProgress = 0.0;
         state = MovementState.idle;
       }
       _continuousTurnDegrees = 0.0;
@@ -295,7 +332,6 @@ class HeroMovementController {
 
     final mv = _config.movement;
     final baseRun = _baseRunSpeed;
-    final linearAccel = linearAccelerationPxPerSec2;
     final gripAccel = gripAccelerationPxPerSec2;
     final applyOffTrackFriction = isOffTrack && mv.offTrackFrictionEnabled;
     isOnOffTrackRough = applyOffTrackFriction;
@@ -318,91 +354,181 @@ class HeroMovementController {
     final effectiveBaseRun = applyOffTrackFriction
         ? math.min(baseRun, offTrackCap)
         : baseRun;
+    final thresholdSpeed = math.max(
+      effectiveBaseRun,
+      baseRun * mv.sprintThresholdMultiplier,
+    );
     final maxAllowedSpeed = capToRunSpeed
         ? effectiveBaseRun
         : (applyOffTrackFriction
               ? effectiveBaseRun
               : baseRun * mv.maxSpeedRunMultiplier);
 
+    if (capToRunSpeed || (applyOffTrackFriction && offTrackCap < thresholdSpeed)) {
+      _inMomentumMode = false;
+      _sprintRampProgress = 0.0;
+    }
+
     final wishDir = heldDirection;
 
-    // 1. No direction held -> quick friction stop (mu * g * noInputBrakeMultiplier)
+    // =========================================================================
+    // MODE A: COMBAT FOOTWORK & SPRINT RAMP (below momentum threshold)
+    // - Instant start at 1.0x runSpeed, instant stop on release (zero slide!),
+    //   and instant 8-way direction changes for crisp close-combat navigation.
+    // - Holding a forward direction (allowing forgiving 45° adjustments) ramps
+    //   smoothly from 1.0x -> sprintThresholdMultiplier over sprintRampSeconds,
+    //   then engages full Newtonian circular-grip Momentum Physics!
+    // =========================================================================
+    if (!_inMomentumMode) {
+      _continuousTurnDegrees = 0.0;
+      _lastTurnSign = 0;
+
+      if (wishDir == null) {
+        _velocity.setZero();
+        _sprintRampProgress = 0.0;
+        state = MovementState.idle;
+        return Vector2.zero();
+      }
+
+      final wishAngle = wishDir.angleRadians;
+
+      // Keep sprint ramp on straight (0°) or gentle 45° adjustments;
+      // sharp turns (>= 90°) reset ramp back to 1.0x combat speed.
+      if (speed >= _standstillSpeedEpsilon) {
+        final prevAngle = math.atan2(_velocity.y, _velocity.x);
+        final absDiff = normalizeAngleRadians(wishAngle - prevAngle).abs();
+        if (absDiff > _rampKeepTurnMaxRad) {
+          _sprintRampProgress = 0.0;
+        }
+      } else {
+        _sprintRampProgress = 0.0;
+      }
+
+      _facingAngleRadians = wishAngle;
+
+      if (capToRunSpeed || applyOffTrackFriction) {
+        _sprintRampProgress = 0.0;
+        final clampedSpeed = math.min(effectiveBaseRun, maxAllowedSpeed);
+        _velocity.setValues(
+          math.cos(wishAngle) * clampedSpeed,
+          math.sin(wishAngle) * clampedSpeed,
+        );
+        state = clampedSpeed > 0.0 ? MovementState.moving : MovementState.idle;
+        if (clampedSpeed > peakSpeed) peakSpeed = clampedSpeed;
+        return _velocity * dt;
+      }
+
+      final instantMomentum =
+          mv.sprintRampSeconds <= 1e-4 ||
+          mv.sprintThresholdMultiplier <= 1.0 + 1e-4;
+      double nextSpeed;
+      if (instantMomentum) {
+        _sprintRampProgress = 1.0;
+        _inMomentumMode = true;
+        nextSpeed = math.min(maxAllowedSpeed, thresholdSpeed);
+        state = MovementState.cruising;
+      } else {
+        _sprintRampProgress = (_sprintRampProgress + dt / mv.sprintRampSeconds)
+            .clamp(0.0, 1.0);
+        nextSpeed =
+            effectiveBaseRun +
+            (thresholdSpeed - effectiveBaseRun) * _sprintRampProgress;
+        if (_sprintRampProgress >= 1.0 - 1e-6) {
+          _inMomentumMode = true;
+          nextSpeed = math.min(maxAllowedSpeed, thresholdSpeed);
+          state = MovementState.cruising;
+        } else {
+          state = MovementState.ramping;
+        }
+      }
+
+      _velocity.setValues(
+        math.cos(wishAngle) * nextSpeed,
+        math.sin(wishAngle) * nextSpeed,
+      );
+      if (nextSpeed > peakSpeed) peakSpeed = nextSpeed;
+      return _velocity * dt;
+    }
+
+    // =========================================================================
+    // MODE B: MOMENTUM PHYSICS MODE (at/above sprintThresholdMultiplier)
+    // - Full Newtonian circular-grip turning (R_min = max(heroRadius, v^2/(mu*g)))
+    //   and 45° anti-spam circular cheating acceleration.
+    // - Straight excess drag slows back down to thresholdSpeed (staying in
+    //   Momentum mode while you keep running).
+    // - Releasing keys or pressing opposite direction friction-brakes down to
+    //   thresholdSpeed, then snaps cleanly back into instant Combat mode!
+    // =========================================================================
+
+    // 1. No direction held -> friction brake down to threshold, then instant stop!
     if (wishDir == null) {
       _continuousTurnDegrees = 0.0;
       _lastTurnSign = 0;
-      if (speed <= _standstillSpeedEpsilon) {
+      if (speed <= thresholdSpeed + 1.0) {
+        _inMomentumMode = false;
+        _sprintRampProgress = 0.0;
         _velocity.setZero();
         state = MovementState.idle;
         return Vector2.zero();
       }
       final stopDecel = gripAccel * mv.noInputBrakeMultiplier;
-      final nextSpeed = math.max(0.0, speed - stopDecel * dt);
-      if (nextSpeed <= 1.0) {
+      final nextSpeed = speed - stopDecel * dt;
+      if (stopDecel > 0.0 && nextSpeed <= thresholdSpeed) {
+        _inMomentumMode = false;
+        _sprintRampProgress = 0.0;
         _velocity.setZero();
         state = MovementState.idle;
         return Vector2.zero();
       }
+      final clampedNext = math.max(0.0, nextSpeed);
       final angle = math.atan2(_velocity.y, _velocity.x);
       _facingAngleRadians = angle;
       _velocity.setValues(
-        math.cos(angle) * nextSpeed,
-        math.sin(angle) * nextSpeed,
+        math.cos(angle) * clampedNext,
+        math.sin(angle) * clampedNext,
       );
       state = MovementState.braking;
       return _velocity * dt;
     }
 
     final wishAngle = wishDir.angleRadians;
-
-    // 2. Starting from standstill -> launch via Newton's 2nd law (a = F / m)
-    if (speed < _standstillSpeedEpsilon) {
-      _continuousTurnDegrees = 0.0;
-      _lastTurnSign = 0;
-      _facingAngleRadians = wishAngle;
-      final nextSpeed = math.min(effectiveBaseRun, speed + linearAccel * dt);
-      _velocity.setValues(
-        math.cos(wishAngle) * nextSpeed,
-        math.sin(wishAngle) * nextSpeed,
-      );
-      state = nextSpeed > 0.0 ? MovementState.moving : MovementState.idle;
-      if (nextSpeed > peakSpeed) peakSpeed = nextSpeed;
-      return _velocity * dt;
-    }
-
-    final velAngle = math.atan2(_velocity.y, _velocity.x);
+    final velAngle = speed > 1e-4
+        ? math.atan2(_velocity.y, _velocity.x)
+        : _facingAngleRadians;
     final diff = normalizeAngleRadians(wishAngle - velAngle);
     final absDiff = diff.abs();
 
-    // 3. Opposite direction rear cone (135°..180°) -> rapid friction brake, then reverse!
+    // 2. Opposite direction rear cone (135°..180°) -> friction brake down to
+    //    threshold, then snap cleanly into instant Combat footwork in wishAngle!
     if (absDiff >= _rearBrakeThresholdRad) {
       _continuousTurnDegrees = 0.0;
       _lastTurnSign = 0;
       final brakeDecel = gripAccel * mv.oppositeBrakeMultiplier;
-      final brakeDrop = brakeDecel * dt;
-      if (brakeDecel > 0.0 && speed <= brakeDrop + _standstillSpeedEpsilon) {
-        final timeToStop = brakeDecel > 1e-6 ? (speed / brakeDecel) : 0.0;
-        final leftoverDt = math.max(0.0, dt - timeToStop);
+      final nextSpeed = speed - brakeDecel * dt;
+      if (speed <= thresholdSpeed + 1.0 ||
+          (brakeDecel > 0.0 && nextSpeed <= thresholdSpeed)) {
+        _inMomentumMode = false;
+        _sprintRampProgress = 0.0;
         _facingAngleRadians = wishAngle;
-        final launchSpeed = math.min(effectiveBaseRun, linearAccel * leftoverDt);
         _velocity.setValues(
-          math.cos(wishAngle) * launchSpeed,
-          math.sin(wishAngle) * launchSpeed,
+          math.cos(wishAngle) * effectiveBaseRun,
+          math.sin(wishAngle) * effectiveBaseRun,
         );
-        state = launchSpeed > 1.0 ? MovementState.moving : MovementState.braking;
-        return _velocity * leftoverDt;
+        state = MovementState.moving;
+        return _velocity * dt;
       }
 
-      final nextSpeed = math.max(0.0, speed - brakeDrop);
+      final clampedNext = math.max(0.0, nextSpeed);
       _facingAngleRadians = velAngle;
       _velocity.setValues(
-        math.cos(velAngle) * nextSpeed,
-        math.sin(velAngle) * nextSpeed,
+        math.cos(velAngle) * clampedNext,
+        math.sin(velAngle) * clampedNext,
       );
       state = MovementState.braking;
       return _velocity * dt;
     }
 
-    // 4. Forward or circular carve (< 135°):
+    // 3. Forward or circular carve (< 135°):
     //    Recalculate minimum no-slip turn radius R_min(v) = max(heroRadius, v^2 / (mu * g))
     //    and rotate along that circle at omega = v / R_min(v)!
     final omegaRadPerSec = turnRateRadPerSecForSpeed(speed);
@@ -427,22 +553,18 @@ class HeroMovementController {
     final turnedDeg = appliedTurnRad.abs() * (180.0 / math.pi);
     final isActivelyTurning = turnedDeg > 1e-4;
 
-    var nextSpeed = speed;
+    var nextSpeed = math.max(speed, thresholdSpeed);
 
-    // Newton's 2nd law propulsion (a = F / m) up to regular run speed
-    if (nextSpeed < effectiveBaseRun) {
-      nextSpeed = math.min(effectiveBaseRun, nextSpeed + linearAccel * dt);
-    }
-
-    // Gentle linear drag above regular run speed: slows excess speed smoothly
-    if (nextSpeed > effectiveBaseRun && mv.linearExcessDragPerSecond > 0.0) {
-      final excess = nextSpeed - effectiveBaseRun;
+    // Gentle linear drag above thresholdSpeed: slows excess speed smoothly back
+    // down to thresholdSpeed (keeping the hero in Momentum mode while running!)
+    if (nextSpeed > thresholdSpeed && mv.linearExcessDragPerSecond > 0.0) {
+      final excess = nextSpeed - thresholdSpeed;
       final dragLoss =
           excess * (1.0 - math.exp(-mv.linearExcessDragPerSecond * dt));
-      nextSpeed = math.max(effectiveBaseRun, nextSpeed - dragLoss);
+      nextSpeed = math.max(thresholdSpeed, nextSpeed - dragLoss);
     }
 
-    if (isActivelyTurning && !capToRunSpeed && !applyOffTrackFriction) {
+    if (isActivelyTurning && !applyOffTrackFriction) {
       // Track continuous same-direction turn arc:
       // - Rapid W + A/D spam reverses turnSign every few degrees -> tiny commitFactor
       // - Committed 45° turn or continuous circle hits >= 45° -> 1.0 (100% MAX acceleration!)
@@ -475,12 +597,14 @@ class HeroMovementController {
           nextSpeed + cheatAccel * (dt * turnFraction),
         );
       }
-      state = cheatAccel > 0.0 ? MovementState.boosting : MovementState.moving;
+      state = cheatAccel > 0.0
+          ? MovementState.boosting
+          : MovementState.cruising;
     } else {
-      // Moving straight (no rotation): reset continuous turn arc!
+      // Moving straight in Momentum mode (no rotation): reset continuous turn arc!
       _continuousTurnDegrees = 0.0;
       _lastTurnSign = 0;
-      state = MovementState.moving;
+      state = MovementState.cruising;
     }
 
     if (nextSpeed > maxAllowedSpeed) {
@@ -493,10 +617,7 @@ class HeroMovementController {
       math.sin(nextAngle) * nextSpeed,
     );
 
-    if (nextSpeed > peakSpeed) {
-      peakSpeed = nextSpeed;
-    }
-
+    if (nextSpeed > peakSpeed) peakSpeed = nextSpeed;
     return _velocity * dt;
   }
 }
