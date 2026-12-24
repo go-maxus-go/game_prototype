@@ -243,9 +243,11 @@ battleRoom:
   extraMonsterIntervalSeconds: 120.0
   extraMonstersPerInterval: 1
   maxActiveMonsters: 35
-  # Probability (0.20 = 20%) that a killed monster drops a health pack healing 40% of Hero Max HP
-  healthPackDropChance: 0.20
-  healthPackHealPercent: 40.0
+  # Probability (0.30 = 30%) that a killed monster drops a pack (75% Heal, 25% Energy)
+  monsterDropChance: 0.30
+  healDropSharePercent: 75.0
+  healthPackHealPercent: 50.0
+  energyPackRestorePercent: 25.0
   scaling:
     # Progressive monster scaling per spawned monster
     hpPercentPerSpawn: 7.0

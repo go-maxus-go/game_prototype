@@ -899,17 +899,26 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     return true;
   }
 
-  /// Rolls against `battleRoom.healthPackDropChance` (default 20%) and spawns a
-  /// collectible health pack at [worldPos] in the Battle Room.
+  /// Rolls against `battleRoom.monsterDropChance` (default 30%) and spawns either
+  /// a collectible Health pack (`healDropSharePercent`, default 75%) or Energy pack
+  /// (remaining 25%) at [worldPos] in the Battle Room.
   HealthPackComponent? maybeDropHealthPackAt(
     Vector2 worldPos, {
     double? rollOverride,
+    double? typeRollOverride,
   }) {
     if (currentRoom != RoomType.battle) return null;
-    final chance = _config.battleRoom.healthPackDropChance;
+    final bCfg = _config.battleRoom;
+    final chance = bCfg.monsterDropChance;
     if (chance <= 0.0) return null;
     final roll = rollOverride ?? _rng.nextDouble();
     if (roll >= chance) return null;
+
+    final typeRoll = typeRollOverride ?? _rng.nextDouble();
+    final healShare = (bCfg.healDropSharePercent / 100.0).clamp(0.0, 1.0);
+    final kind = typeRoll < healShare
+        ? DropPickupKind.health
+        : DropPickupKind.energy;
 
     final dropPos = _arena != null
         ? _arena!.resolveMovement(worldPos, 18.0)
@@ -917,14 +926,19 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
     final pack = HealthPackComponent(
       worldPos: dropPos,
+      kind: kind,
       visibleRectGetter: () => _visibleWorldRect,
       heroPosGetter: () => hero.position,
       heroRadiusGetter: () => hero.hitboxRadius,
       onTryCollect: (collected) {
-        final healed = hero.healPercentOfMaxHp(
-          _config.battleRoom.healthPackHealPercent,
-        );
-        if (healed > 0.0) {
+        final gained = collected.kind == DropPickupKind.health
+            ? hero.healPercentOfMaxHp(
+                _config.battleRoom.healthPackHealPercent,
+              )
+            : hero.restorePercentOfMaxEnergy(
+                _config.battleRoom.energyPackRestorePercent,
+              );
+        if (gained > 0.0) {
           _healthPacks.remove(collected);
           _pushHud(force: true);
           return true;

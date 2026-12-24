@@ -912,8 +912,10 @@ class BattleRoomConfig {
     this.extraMonsterIntervalSeconds = 120.0,
     this.extraMonstersPerInterval = 1,
     required this.maxActiveMonsters,
-    this.healthPackDropChance = 0.20,
-    this.healthPackHealPercent = 40.0,
+    this.monsterDropChance = 0.30,
+    this.healDropSharePercent = 75.0,
+    this.healthPackHealPercent = 50.0,
+    this.energyPackRestorePercent = 25.0,
     required this.hpPercentPerSpawn,
     required this.damagePercentPerSpawn,
     required this.speedPercentPerSpawn,
@@ -927,8 +929,20 @@ class BattleRoomConfig {
   final double extraMonsterIntervalSeconds;
   final int extraMonstersPerInterval;
   final int maxActiveMonsters;
-  final double healthPackDropChance;
+
+  /// Probability (0.0..1.0) that a defeated monster drops either a Health or Energy pack.
+  final double monsterDropChance;
+
+  /// Percentage (0..100) of monster drops that are Health packs; the remainder
+  /// (100 - healDropSharePercent) are Energy packs. Default: 75% Heal / 25% Energy.
+  final double healDropSharePercent;
+
   final double healthPackHealPercent;
+  final double energyPackRestorePercent;
+
+  double get energyDropSharePercent =>
+      (100.0 - healDropSharePercent).clamp(0.0, 100.0);
+
   final double hpPercentPerSpawn;
   final double damagePercentPerSpawn;
   final double speedPercentPerSpawn;
@@ -955,8 +969,10 @@ class BattleRoomConfig {
     double? extraMonsterIntervalSeconds,
     int? extraMonstersPerInterval,
     int? maxActiveMonsters,
-    double? healthPackDropChance,
+    double? monsterDropChance,
+    double? healDropSharePercent,
     double? healthPackHealPercent,
+    double? energyPackRestorePercent,
     double? hpPercentPerSpawn,
     double? damagePercentPerSpawn,
     double? speedPercentPerSpawn,
@@ -984,10 +1000,19 @@ class BattleRoomConfig {
         1,
         150,
       ),
-      healthPackDropChance:
-          (healthPackDropChance ?? this.healthPackDropChance).clamp(0.0, 1.0),
+      monsterDropChance: (monsterDropChance ?? this.monsterDropChance).clamp(
+        0.0,
+        1.0,
+      ),
+      healDropSharePercent:
+          (healDropSharePercent ?? this.healDropSharePercent).clamp(0.0, 100.0),
       healthPackHealPercent:
           (healthPackHealPercent ?? this.healthPackHealPercent).clamp(
+            1.0,
+            100.0,
+          ),
+      energyPackRestorePercent:
+          (energyPackRestorePercent ?? this.energyPackRestorePercent).clamp(
             1.0,
             100.0,
           ),
@@ -1056,17 +1081,33 @@ class BattleRoomConfig {
         min: 1,
         max: 150,
       ),
-      healthPackDropChance: _readDouble(
+      monsterDropChance: _readDouble(
         map,
-        'healthPackDropChance',
-        fallback.healthPackDropChance,
+        map.containsKey('monsterDropChance')
+            ? 'monsterDropChance'
+            : 'healthPackDropChance',
+        fallback.monsterDropChance,
         min: 0.0,
         max: 1.0,
+      ),
+      healDropSharePercent: _readDouble(
+        map,
+        'healDropSharePercent',
+        fallback.healDropSharePercent,
+        min: 0.0,
+        max: 100.0,
       ),
       healthPackHealPercent: _readDouble(
         map,
         'healthPackHealPercent',
         fallback.healthPackHealPercent,
+        min: 1.0,
+        max: 100.0,
+      ),
+      energyPackRestorePercent: _readDouble(
+        map,
+        'energyPackRestorePercent',
+        fallback.energyPackRestorePercent,
         min: 1.0,
         max: 100.0,
       ),
@@ -2765,8 +2806,10 @@ battleRoom:
   extraMonsterIntervalSeconds: ${_fmt(battleRoom.extraMonsterIntervalSeconds)}
   extraMonstersPerInterval: ${battleRoom.extraMonstersPerInterval}
   maxActiveMonsters: ${battleRoom.maxActiveMonsters}
-  healthPackDropChance: ${_fmt(battleRoom.healthPackDropChance)}
+  monsterDropChance: ${_fmt(battleRoom.monsterDropChance)}
+  healDropSharePercent: ${_fmt(battleRoom.healDropSharePercent)}
   healthPackHealPercent: ${_fmt(battleRoom.healthPackHealPercent)}
+  energyPackRestorePercent: ${_fmt(battleRoom.energyPackRestorePercent)}
   scaling:
     hpPercentPerSpawn: ${_fmt(battleRoom.hpPercentPerSpawn)}
     damagePercentPerSpawn: ${_fmt(battleRoom.damagePercentPerSpawn)}

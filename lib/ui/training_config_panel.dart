@@ -1480,21 +1480,35 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: 'Health Pack Drop Chance',
+              label: 'Monster Drop Chance',
               valueText:
-                  '${(cfg.battleRoom.healthPackDropChance * 100).round()}%',
-              value: cfg.battleRoom.healthPackDropChance.clamp(0.0, 1.0),
+                  '${(cfg.battleRoom.monsterDropChance * 100).round()}%',
+              value: cfg.battleRoom.monsterDropChance.clamp(0.0, 1.0),
               min: 0.0,
               max: 1.0,
               divisions: 20,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
-                  battleRoom: cfg.battleRoom.copyWith(healthPackDropChance: v),
+                  battleRoom: cfg.battleRoom.copyWith(monsterDropChance: v),
                 ),
               ),
             ),
             _sliderRow(
-              label: 'Health Pack Heal (% Max HP)',
+              label: 'Drop Split (Heal / Energy)',
+              valueText:
+                  '${cfg.battleRoom.healDropSharePercent.round()}% Heal / ${cfg.battleRoom.energyDropSharePercent.round()}% EN',
+              value: cfg.battleRoom.healDropSharePercent.clamp(0.0, 100.0),
+              min: 0.0,
+              max: 100.0,
+              divisions: 20,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(healDropSharePercent: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Health Drop Heal (% Max HP)',
               valueText:
                   '${cfg.battleRoom.healthPackHealPercent.round()}%',
               value: cfg.battleRoom.healthPackHealPercent.clamp(5.0, 100.0),
@@ -1504,6 +1518,22 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   battleRoom: cfg.battleRoom.copyWith(healthPackHealPercent: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Energy Drop Restore (% Max Energy)',
+              valueText:
+                  '${cfg.battleRoom.energyPackRestorePercent.round()}%',
+              value: cfg.battleRoom.energyPackRestorePercent.clamp(5.0, 100.0),
+              min: 5.0,
+              max: 100.0,
+              divisions: 19,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(
+                    energyPackRestorePercent: v,
+                  ),
                 ),
               ),
             ),

@@ -10,6 +10,7 @@ import 'package:combat_prototype/game/components/ability_components.dart';
 import 'package:combat_prototype/game/components/damage_target.dart';
 import 'package:combat_prototype/game/components/enemy_monster.dart';
 import 'package:combat_prototype/game/components/energy_circle.dart';
+import 'package:combat_prototype/game/components/health_pack.dart';
 import 'package:combat_prototype/game/components/hero_component.dart';
 import 'package:combat_prototype/game/components/projectile_component.dart';
 import 'package:combat_prototype/game/components/race_track_component.dart';
@@ -1553,24 +1554,32 @@ void main() {
     });
   });
 
-  group('Battle Room Health Pack Drops (20% chance, 40% Max HP heal)', () {
-    test('Defaults to 20% drop chance and 40% heal percent and round-trips YAML cleanly', () {
+  group('Battle Room Monster Drops (30% chance, 75% Heal / 25% Energy)', () {
+    test('Defaults to 30% drop chance, 75% heal / 25% energy split, 50% HP heal, 25% energy restore and round-trips YAML cleanly', () {
       final def = GameConfig.defaults();
-      expect(def.battleRoom.healthPackDropChance, closeTo(0.20, 1e-6));
-      expect(def.battleRoom.healthPackHealPercent, closeTo(40.0, 1e-6));
+      expect(def.battleRoom.monsterDropChance, closeTo(0.30, 1e-6));
+      expect(def.battleRoom.healDropSharePercent, closeTo(75.0, 1e-6));
+      expect(def.battleRoom.energyDropSharePercent, closeTo(25.0, 1e-6));
+      expect(def.battleRoom.healthPackHealPercent, closeTo(50.0, 1e-6));
+      expect(def.battleRoom.energyPackRestorePercent, closeTo(25.0, 1e-6));
 
       final modified = def.copyWith(
         battleRoom: def.battleRoom.copyWith(
-          healthPackDropChance: 0.35,
+          monsterDropChance: 0.45,
+          healDropSharePercent: 60.0,
           healthPackHealPercent: 55.0,
+          energyPackRestorePercent: 35.0,
         ),
       );
       final parsed = GameConfig.fromYamlString(modified.toYamlString());
-      expect(parsed.battleRoom.healthPackDropChance, closeTo(0.35, 1e-6));
+      expect(parsed.battleRoom.monsterDropChance, closeTo(0.45, 1e-6));
+      expect(parsed.battleRoom.healDropSharePercent, closeTo(60.0, 1e-6));
+      expect(parsed.battleRoom.energyDropSharePercent, closeTo(40.0, 1e-6));
       expect(parsed.battleRoom.healthPackHealPercent, closeTo(55.0, 1e-6));
+      expect(parsed.battleRoom.energyPackRestorePercent, closeTo(35.0, 1e-6));
     });
 
-    test('Drops only in Battle Room at 20% threshold, heals 40% max HP on pickup, skips full HP, and renders cleanly', () {
+    test('Drops only in Battle Room at 30% threshold, splits 75% heal (50% max HP) / 25% energy (25% max EN), skips full bars, and renders cleanly', () {
       final cfg = GameConfig.defaults();
       final game = CombatPrototypeGame(
         initialConfig: cfg,
@@ -1599,45 +1608,96 @@ void main() {
 
       // 1. Does NOT drop in Training Room even on roll 0.0
       game.currentRoom = RoomType.training;
-      expect(game.maybeDropHealthPackAt(Vector2(540, 500), rollOverride: 0.0), isNull);
+      expect(
+        game.maybeDropHealthPackAt(Vector2(540, 500), rollOverride: 0.0),
+        isNull,
+      );
       expect(game.activeHealthPacks, isEmpty);
 
-      // 2. In Battle Room: roll >= 0.20 does NOT drop; roll < 0.20 drops!
+      // 2. In Battle Room: roll >= 0.30 does NOT drop; roll < 0.30 drops!
       game.currentRoom = RoomType.battle;
-      expect(game.maybeDropHealthPackAt(Vector2(540, 500), rollOverride: 0.20), isNull);
-      expect(game.maybeDropHealthPackAt(Vector2(540, 500), rollOverride: 0.75), isNull);
+      expect(
+        game.maybeDropHealthPackAt(Vector2(540, 500), rollOverride: 0.30),
+        isNull,
+      );
+      expect(
+        game.maybeDropHealthPackAt(Vector2(540, 500), rollOverride: 0.75),
+        isNull,
+      );
       expect(game.activeHealthPacks, isEmpty);
 
-      final pack = game.maybeDropHealthPackAt(Vector2(500, 500), rollOverride: 0.19);
-      expect(pack, isNotNull);
+      // 3. typeRoll < 0.75 -> Health drop (heals 50% of 250 = +125 HP)
+      final healPack = game.maybeDropHealthPackAt(
+        Vector2(500, 500),
+        rollOverride: 0.29,
+        typeRollOverride: 0.74,
+      );
+      expect(healPack, isNotNull);
+      expect(healPack!.kind, DropPickupKind.health);
       expect(game.activeHealthPacks.length, 1);
 
-      // Render smoke test across drop bounce + bobbing
       final rec = ui.PictureRecorder();
       final canvas = ui.Canvas(rec);
-      expect(() => pack!.render(canvas), returnsNormally);
+      expect(() => healPack.render(canvas), returnsNormally);
 
-      // 3. Hero at full HP (250/250) does NOT waste the health pack
-      pack!.update(0.05);
-      expect(pack.isCollected, isFalse);
-      expect(game.activeHealthPacks.length, 1);
+      // Hero at full HP (250/250) does NOT waste the health pack
+      healPack.update(0.05);
+      expect(healPack.isCollected, isFalse);
       expect(hero.hp, closeTo(250.0, 1e-6));
 
-      // 4. Hero takes 150 damage (100/250 HP) -> picking up pack heals 40% of 250 = +100 HP -> 200/250!
+      // Hero takes 150 damage (100/250 HP) -> picking up pack heals 50% of 250 = +125 HP -> 225/250!
       hero.takeDamage(150.0);
       expect(hero.hp, closeTo(100.0, 1e-6));
-      pack.update(0.05);
-      expect(pack.isCollected, isTrue);
-      expect(hero.hp, closeTo(200.0, 1e-6));
+      healPack.update(0.05);
+      expect(healPack.isCollected, isTrue);
+      expect(hero.hp, closeTo(225.0, 1e-6));
       expect(game.activeHealthPacks, isEmpty);
 
-      // 5. Second pack when hero is at 200/250 clamps cleanly at maxHp (250/250)
-      final pack2 = game.maybeDropHealthPackAt(Vector2(500, 500), rollOverride: 0.05);
-      expect(pack2, isNotNull);
-      pack2!.update(0.05);
-      expect(pack2.isCollected, isTrue);
+      // Second health pack clamps cleanly at maxHp (250/250)
+      final healPack2 = game.maybeDropHealthPackAt(
+        Vector2(500, 500),
+        rollOverride: 0.05,
+        typeRollOverride: 0.10,
+      );
+      expect(healPack2, isNotNull);
+      healPack2!.update(0.05);
+      expect(healPack2.isCollected, isTrue);
       expect(hero.hp, closeTo(250.0, 1e-6));
+
+      // 4. typeRoll >= 0.75 -> Energy drop (restores 25% of 100 = +25 EN)
+      final energyPack = game.maybeDropHealthPackAt(
+        Vector2(500, 500),
+        rollOverride: 0.15,
+        typeRollOverride: 0.75,
+      );
+      expect(energyPack, isNotNull);
+      expect(energyPack!.kind, DropPickupKind.energy);
+      expect(() => energyPack.render(canvas), returnsNormally);
+
+      // Hero at full energy (100/100) does NOT waste the energy drop
+      hero.energy = 100.0;
+      energyPack.update(0.05);
+      expect(energyPack.isCollected, isFalse);
+      expect(hero.energy, closeTo(100.0, 1e-6));
+
+      // Hero spends energy (40/100) -> picking up energy pack restores +25 EN -> 65/100!
+      hero.energy = 40.0;
+      energyPack.update(0.05);
+      expect(energyPack.isCollected, isTrue);
+      expect(hero.energy, closeTo(65.0, 1e-6));
       expect(game.activeHealthPacks, isEmpty);
+
+      // Energy drop clamps cleanly at maxEnergy (100/100)
+      hero.energy = 90.0;
+      final energyPack2 = game.maybeDropHealthPackAt(
+        Vector2(500, 500),
+        rollOverride: 0.10,
+        typeRollOverride: 0.99,
+      );
+      expect(energyPack2, isNotNull);
+      energyPack2!.update(0.05);
+      expect(energyPack2.isCollected, isTrue);
+      expect(hero.energy, closeTo(100.0, 1e-6));
 
       rec.endRecording().dispose();
     });
@@ -3967,6 +4027,10 @@ void main() {
           'Add Extra Monsters Every',
           'Extra Monsters Added / Step',
           'Max Active Monsters',
+          'Monster Drop Chance',
+          'Drop Split (Heal / Energy)',
+          'Health Drop Heal (% Max HP)',
+          'Energy Drop Restore (% Max Energy)',
         ]) {
           await tester.scrollUntilVisible(
             find.text(label),

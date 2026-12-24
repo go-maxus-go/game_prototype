@@ -457,6 +457,14 @@ class HeroComponent extends PositionComponent {
     return gained;
   }
 
+  /// Restores [percent]% of [maxEnergy] (used by Battle Room energy drops).
+  /// Returns the actual energy gained, or 0 if already at full energy.
+  double restorePercentOfMaxEnergy(double percent) {
+    if (percent <= 0 || energy >= maxEnergy - 1e-6) return 0.0;
+    final amount = maxEnergy * (percent / 100.0);
+    return restoreEnergy(amount, showPopup: true);
+  }
+
   /// Activates or refreshes Fire Shield (Ability U) to full barrier & duration.
   void activateFireShield() {
     final cfg = configGetter().abilities.fireShield;

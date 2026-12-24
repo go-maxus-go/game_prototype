@@ -3,7 +3,9 @@ import 'dart:ui' as ui;
 
 import 'package:flame/components.dart';
 
-/// Collectible health pack dropped by defeated monsters in the Battle Room.
+enum DropPickupKind { health, energy }
+
+/// Collectible health or energy pack dropped by defeated monsters in the Battle Room.
 class HealthPackComponent extends PositionComponent {
   HealthPackComponent({
     required Vector2 worldPos,
@@ -11,12 +13,15 @@ class HealthPackComponent extends PositionComponent {
     required this.heroPosGetter,
     required this.heroRadiusGetter,
     required this.onTryCollect,
+    this.kind = DropPickupKind.health,
     this.onExpired,
     this.pickupRadius = 22.0,
     this.lifetimeSeconds = 45.0,
   }) : super(position: worldPos.clone()) {
     priority = position.y.round();
   }
+
+  final DropPickupKind kind;
 
   final ui.Rect Function() visibleRectGetter;
   final Vector2 Function() heroPosGetter;
@@ -53,6 +58,23 @@ class HealthPackComponent extends PositionComponent {
     ..color = const ui.Color(0xFFFEF2F2);
   static final ui.Paint _crossPaint = ui.Paint()
     ..color = const ui.Color(0xFFFFFFFF);
+
+  // Cached Paints for Energy drops
+  static final ui.Paint _energyOuterGlowPaint = ui.Paint()
+    ..color = const ui.Color(0x4438BDF8);
+  static final ui.Paint _energyRingPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 1.8
+    ..color = const ui.Color(0xAA7DD3FC);
+  static final ui.Paint _energyFillPaint = ui.Paint()
+    ..color = const ui.Color(0xFF0284C7);
+  static final ui.Paint _energyBorderPaint = ui.Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeWidth = 1.6
+    ..color = const ui.Color(0xFFE0F2FE);
+  static final ui.Paint _energyBoltPaint = ui.Paint()
+    ..color = const ui.Color(0xFFFEF08A);
+  static final ui.Path _boltPath = ui.Path();
 
   bool isWithinPickupRange(Vector2 heroPos, double heroRadius) {
     final reach = pickupRadius + heroRadius;
@@ -107,11 +129,42 @@ class HealthPackComponent extends PositionComponent {
     final pulse = 1.0 + math.sin(_age * 5.2) * 0.12;
     final yOffset = -10.0 + dropBounce + bob;
 
-    // Ground shadow & pulsing crimson aura ring
+    // Ground shadow & pulsing aura ring
     canvas.drawOval(
       ui.Rect.fromCenter(center: const ui.Offset(0, 2), width: 28, height: 14),
       _shadowPaint,
     );
+
+    if (kind == DropPickupKind.energy) {
+      canvas.drawCircle(
+        ui.Offset(0, yOffset),
+        17.5 * pulse,
+        _energyOuterGlowPaint,
+      );
+      canvas.drawCircle(
+        ui.Offset(0, yOffset),
+        14.5 * pulse,
+        _energyRingPaint,
+      );
+
+      // Glowing arcane energy cell / orb
+      canvas.drawCircle(ui.Offset(0, yOffset), 10.8, _energyFillPaint);
+      canvas.drawCircle(ui.Offset(0, yOffset), 10.8, _energyBorderPaint);
+
+      // Crisp yellow-white energy bolt emblem
+      _boltPath
+        ..reset()
+        ..moveTo(1.5, yOffset - 6.8)
+        ..lineTo(-4.0, yOffset + 0.6)
+        ..lineTo(0.2, yOffset + 0.6)
+        ..lineTo(-1.5, yOffset + 6.8)
+        ..lineTo(4.0, yOffset - 0.6)
+        ..lineTo(-0.2, yOffset - 0.6)
+        ..close();
+      canvas.drawPath(_boltPath, _energyBoltPaint);
+      return;
+    }
+
     canvas.drawCircle(ui.Offset(0, yOffset), 17.5 * pulse, _outerGlowPaint);
     canvas.drawCircle(ui.Offset(0, yOffset), 14.5 * pulse, _ringPaint);
 
