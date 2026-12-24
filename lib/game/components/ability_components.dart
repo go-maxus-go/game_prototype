@@ -9,12 +9,13 @@ import 'damage_target.dart';
 
 enum ChakramPhase { outbound, hovering, returning }
 
-/// Spinning blazing Fire Chakram (Ability I).
+/// Spinning blazing Fire Chakram (F1 Ability U).
 ///
 /// Flies outbound at 2x hero run speed up to 1 screen length, then returns to the
-/// hero. Pressing I while outbound stops it in place for 5s; pressing I while
-/// hovering immediately recalls it. Deals continuous DPS to any overlapping
-/// enemies in all phases and passes through arena obstacles.
+/// hero. Pressing U while outbound stops it in place for 5s; pressing U while
+/// hovering immediately recalls it. Cannot be thrown again until it returns.
+/// Deals continuous % of target max-HP damage per second (doubled against enemies
+/// caught by Fire Ensnare) in all phases and passes through arena obstacles.
 class FireChakramComponent extends PositionComponent {
   FireChakramComponent({
     required Vector2 origin,
@@ -22,7 +23,8 @@ class FireChakramComponent extends PositionComponent {
     required this.speed,
     required this.radius,
     required this.maxDistance,
-    required this.damagePerSecond,
+    required this.damageMaxHpPercentPerSecond,
+    required this.ensnaredDamageMaxHpPercentPerSecond,
     required this.hoverDurationSeconds,
     required this.sprites,
     required this.heroPosGetter,
@@ -35,7 +37,8 @@ class FireChakramComponent extends PositionComponent {
   final double speed;
   final double radius;
   final double maxDistance;
-  final double damagePerSecond;
+  final double damageMaxHpPercentPerSecond;
+  final double ensnaredDamageMaxHpPercentPerSecond;
   final double hoverDurationSeconds;
   final SpriteBank sprites;
   final Vector2 Function() heroPosGetter;
@@ -147,13 +150,18 @@ class FireChakramComponent extends PositionComponent {
   }
 
   void _dealOverlapDamage(double dt) {
-    if (damagePerSecond <= 0 || dt <= 0) return;
-    final tickDamage = damagePerSecond * dt;
+    if (dt <= 0) return;
     for (final target in targetsGetter()) {
       if (!target.isTargetAlive) continue;
       final hitRange = radius + target.bodyRadius;
       if (position.distanceToSquared(target.position) <= hitRange * hitRange) {
-        target.receiveContinuousDamage(tickDamage, isFire: true);
+        final pct = target.isFireChained
+            ? ensnaredDamageMaxHpPercentPerSecond
+            : damageMaxHpPercentPerSecond;
+        if (pct > 0.0 && target.maxHp > 0.0) {
+          final tickDamage = target.maxHp * (pct / 100.0) * dt;
+          target.receiveContinuousDamage(tickDamage, isFire: true);
+        }
       }
     }
   }

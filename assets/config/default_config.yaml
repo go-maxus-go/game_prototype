@@ -4,7 +4,7 @@
 
 hero:
   maxHp: 250.0
-  runSpeed: 330.0
+  runSpeed: 300.0
   dashDistance: 165.0
   dashDuration: 0.20
   # Allow moving at regular runSpeed while executing attacks and combos
@@ -13,38 +13,30 @@ hero:
   keepMomentumDuringAttacks: true
   # Allow dash/lunge attacks when pressing movement + attack (e.g. W + J)
   allowDashAttacks: false
-  hitboxRadius: 20.0
+  hitboxRadius: 50.0
   invulnerabilitySeconds: 0.35
 
 movement:
-  # Acceleration from standstill up to regular runSpeed (px/s^2)
-  baseAcceleration: 10000.0
-  # Speed boost (+X%) per 45 degrees of direction rotation at base runSpeed
-  turnBoostPercentPer45Deg: 9.97
-  # If true, calculates +X% turn boost from regular base runSpeed instead of current speed
-  boostFromBaseSpeed: true
-  # Diminishing boost power as speed grows: effectiveX = X * (runSpeed / speed)^power
-  turnBoostDiminishPower: 1.002
-  # Anti-spam committed turn arc: continuous same-direction degrees needed for 100% turn boost (0 = off)
-  turnCommitFullDegrees: 35.0
-  # Steepness of anti-spam ramp: (turnedInOneDirection / turnCommitFullDegrees)^exponent
-  turnCommitRampExponent: 1.8
-  # Maximum speed cap as a multiple of runSpeed (extreme values up to 25x allowed)
+  # Physical hero mass (kg) and propulsion force (N); base linear acceleration = (force / mass) * 100 px/s^2
+  heroMass: 100.0
+  heroForce: 2000.0
+  # Ground friction coefficient (mu): max lateral grip = mu * g (981 px/s^2)
+  # Min no-slip turn radius R_min = max(hero.hitboxRadius, v^2 / (mu * g))
+  frictionCoefficient: 0.901
+  # "Cheating" multiplier: tangential circle acceleration = frictionCoefficient * cheatAccelerationCoefficient * g
+  cheatAccelerationCoefficient: 0.049
+  # Small linear drag above regular runSpeed: slows excess speed smoothly when running straight
+  linearExcessDragPerSecond: 0.053
+  # Anti-spam committed turn arc: continuous same-direction degrees to reach max circle acceleration (45 deg)
+  # Rotating > 45 deg (or full circles) keeps the same max acceleration
+  turnCommitFullDegrees: 45.0
+  # Anti-spam ramp steepness: (turnedInOneDirection / turnCommitFullDegrees)^exponent
+  turnCommitRampExponent: 2.0
+  # Braking multipliers relative to ground friction (mu * g)
+  oppositeBrakeMultiplier: 1.2
+  noInputBrakeMultiplier: 1.0
+  # Maximum speed safety cap as a multiple of runSpeed (extreme values up to 25x allowed)
   maxSpeedRunMultiplier: 20.0
-  # Speed decay per second (px/s^2) above runSpeed when holding one straight direction without turning
-  straightExcessDecayPerSecond: 22.0
-  # Rotation speed at regular runSpeed (0 to 720 deg/s — agile in close fights!)
-  baseTurnRateDegreesPerSecond: 540.0
-  # How quickly rotation speed decreases relative to excess hero speed (0 = never slows, 1 = standard, >1 = steeper drop)
-  highSpeedTurnPenaltyScale: 1.497
-  # Curve exponent for high-speed rotation slowdown
-  highSpeedTurnPenaltyPower: 1.498
-  # Minimum rotation speed floor at extreme speed (0 to 720 deg/s)
-  minTurnRateDegreesPerSecond: 0.0
-  # Rapid braking deceleration when pressing opposite direction (135-180 deg rear cone)
-  oppositeBrakeDeceleration: 2600.0
-  # Quick stopping deceleration when no direction key is held
-  noInputStopDeceleration: 2200.0
   # Rough grass/gravel drag when off-track in Race Track room
   offTrackFrictionEnabled: false
   offTrackDragPerSecond: 2.8
@@ -238,9 +230,13 @@ trainingRoom:
   energyCircleRadius: 64.0
 
 battleRoom:
-  # Room size relative to camera viewport (3.0 = 3x camera width & height)
-  cameraSizeMultiplier: 3.0
+  # Room size relative to camera viewport (2.0 = 2x camera width & height)
+  cameraSizeMultiplier: 2.0
   spawnIntervalSeconds: 5.0
+  baseMonstersPerSpawn: 1
+  # Adds extraMonstersPerInterval (+1) monsters per spawn every 120s (2 minutes)
+  extraMonsterIntervalSeconds: 120.0
+  extraMonstersPerInterval: 1
   maxActiveMonsters: 35
   # Probability (0.20 = 20%) that a killed monster drops a health pack healing 40% of Hero Max HP
   healthPackDropChance: 0.20
@@ -272,31 +268,32 @@ abilities:
   maxEnergy: 100.0
   energyRegenPerSecond: 1.5
   energyOnKill: 5.0
-  fireShield:
-    energyCost: 20.0
-    damagePerSecond: 30.0
-    absorbDamage: 300.0
-    durationSeconds: 20.0
-    radiusSwordRangeMultiplier: 1.0
   fireChakram:
     energyCost: 10.0
-    damagePerSecond: 100.0
+    damageMaxHpPercentPerSecond: 5.0
+    ensnaredDamageMaxHpPercentPerSecond: 10.0
     speedRunMultiplier: 2.0
     maxDistanceScreenFraction: 1.0
     hoverDurationSeconds: 5.0
     radiusHeroMultiplier: 2.0
-  fireChain:
-    energyCost: 25.0
-    damagePerSecond: 100.0
-    durationSeconds: 2.0
-    attackSpeedSlowPercent: 50.0
-    radiusSwordRangeMultiplier: 1.0
   fireSpirit:
     energyCost: 15.0
     damagePerSecond: 50.0
     speedRunMultiplier: 1.0
     maxDistanceScreenFraction: 0.5
     radiusHeroMultiplier: 1.35
+  fireChain:
+    energyCost: 25.0
+    damagePerSecond: 100.0
+    durationSeconds: 2.0
+    attackSpeedSlowPercent: 50.0
+    radiusSwordRangeMultiplier: 1.0
+  fireShield:
+    energyCost: 20.0
+    damagePerSecond: 30.0
+    absorbDamage: 300.0
+    durationSeconds: 20.0
+    radiusSwordRangeMultiplier: 1.0
   sonicSet:
     maxRedEnergy: 100.0
     redEnergyDecayPerSecond: 0.1
@@ -304,7 +301,7 @@ abilities:
       energyCost: 10.0
       redEnergyGain: 2.0
       dashDistanceMultiplier: 1.5
-      dashSpeedMultiplier: 5.0
+      dashSpeedMultiplier: 1.977
       holdRunSpeedMultiplier: 2.5
       holdEnergyCostPerSecond: 1.0
       holdTurnRateDegreesPerSecond: 135.0

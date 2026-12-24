@@ -963,6 +963,13 @@ class GameHudOverlay extends StatelessWidget {
               spdColor,
             ),
             _statChip(
+              'R_MIN',
+              snap.currentMinTurnRadiusPx.isFinite
+                  ? '${snap.currentMinTurnRadiusPx.round()} px'
+                  : 'INF',
+              const Color(0xFFC084FC),
+            ),
+            _statChip(
               'TURN RATE',
               '${snap.currentTurnRateDegPerSec.round()}°/s',
               const Color(0xFF93C5FD),
@@ -1084,6 +1091,9 @@ class GameHudOverlay extends StatelessWidget {
         1.0 +
         snap.battleSpawnCount *
             (game.config.battleRoom.hpPercentPerSpawn / 100.0);
+    final monstersPerSpawn = game.config.battleRoom.monstersPerSpawnAt(
+      snap.battleElapsedSeconds,
+    );
     final mins = (snap.battleElapsedSeconds ~/ 60).toString().padLeft(2, '0');
     final secs = (snap.battleElapsedSeconds.floor() % 60).toString().padLeft(
       2,
@@ -1113,7 +1123,7 @@ class GameHudOverlay extends StatelessWidget {
             const SizedBox(width: 12),
             _statChip(
               'NEXT SPAWN',
-              '${snap.nextSpawnInSeconds.toStringAsFixed(1)}s',
+              '${snap.nextSpawnInSeconds.toStringAsFixed(1)}s (x$monstersPerSpawn)',
               const Color(0xFFFBBF24),
             ),
             const SizedBox(width: 12),
@@ -1640,52 +1650,53 @@ class GameHudOverlay extends StatelessWidget {
 
     final List<Widget> skillButtons;
     if (isFireSet) {
-      // F1 Set: Fire Abilities
-      final shieldCost = ab.fireShield.energyCost;
-      final shieldStatus = snap.isFireShieldActive
-          ? '${snap.fireShieldRemaining.round()} HP • ${snap.fireShieldDurationRemaining.toStringAsFixed(0)}s'
-          : '${ab.fireShield.damagePerSecond.round()} DPS • ${ab.fireShield.absorbDamage.round()} HP';
-
+      // F1 Set: Fire Abilities — [U] Chakram, [I] Spirit, [O] Ensnare, [P] Shield
       final chakramPhase = snap.controllableChakramPhase;
       final chakramIsFreeControl =
           chakramPhase == ChakramPhase.outbound ||
           chakramPhase == ChakramPhase.hovering;
-      final chakramCost =
-          chakramIsFreeControl ? 0.0 : ab.fireChakram.energyCost;
+      final chakramIsReturning =
+          !chakramIsFreeControl && snap.activeChakramCount > 0;
+      final chakramCost = (chakramIsFreeControl || chakramIsReturning)
+          ? 0.0
+          : ab.fireChakram.energyCost;
+      final basePct = ab.fireChakram.damageMaxHpPercentPerSecond;
+      final ensnPct = ab.fireChakram.ensnaredDamageMaxHpPercentPerSecond;
+      final basePctStr = basePct == basePct.roundToDouble()
+          ? '${basePct.round()}'
+          : basePct.toStringAsFixed(1);
+      final ensnPctStr = ensnPct == ensnPct.roundToDouble()
+          ? '${ensnPct.round()}'
+          : ensnPct.toStringAsFixed(1);
       final String chakramStatus;
       if (chakramPhase == ChakramPhase.outbound) {
-        chakramStatus = 'PRESS I: STOP (5s)';
+        chakramStatus = 'PRESS U: STOP (5s)';
       } else if (chakramPhase == ChakramPhase.hovering) {
         chakramStatus =
             'RETURN (${snap.chakramHoverRemaining.toStringAsFixed(1)}s)';
-      } else if (snap.activeChakramCount > 0) {
-        chakramStatus = 'RETURNING • READY';
+      } else if (chakramIsReturning) {
+        chakramStatus = 'RETURNING...';
       } else {
-        chakramStatus = '${ab.fireChakram.damagePerSecond.round()} DPS';
+        chakramStatus = '$basePctStr% HP/s ($ensnPctStr% ENSN)';
       }
+
+      final spiritCost =
+          snap.fireSpiritActive ? 0.0 : ab.fireSpirit.energyCost;
+      final spiritStatus = snap.fireSpiritActive
+          ? 'PRESS I: TELEPORT'
+          : '${ab.fireSpirit.damagePerSecond.round()} DPS • BLINK';
 
       final chainCost = ab.fireChain.energyCost;
       final chainStatus = snap.fireSpiritActive
           ? 'HERO + SPIRIT!'
           : 'ROOT ${ab.fireChain.durationSeconds.toStringAsFixed(0)}s • ${ab.fireChain.damagePerSecond.round()} DPS';
 
-      final spiritCost =
-          snap.fireSpiritActive ? 0.0 : ab.fireSpirit.energyCost;
-      final spiritStatus = snap.fireSpiritActive
-          ? 'PRESS P: TELEPORT'
-          : '${ab.fireSpirit.damagePerSecond.round()} DPS • BLINK';
+      final shieldCost = ab.fireShield.energyCost;
+      final shieldStatus = snap.isFireShieldActive
+          ? '${snap.fireShieldRemaining.round()} HP • ${snap.fireShieldDurationRemaining.toStringAsFixed(0)}s'
+          : '${ab.fireShield.damagePerSecond.round()} DPS • ${ab.fireShield.absorbDamage.round()} HP';
 
       skillButtons = [
-        _buildAbilitySlotButton(
-          slot: AbilitySlot.fireShield,
-          set: AbilitySetType.fire,
-          cost: shieldCost,
-          currentEnergy: snap.heroEnergy,
-          statusText: shieldStatus,
-          isHighlighted: snap.isFireShieldActive,
-          accent: const Color(0xFFF97316),
-        ),
-        const SizedBox(width: 6),
         _buildAbilitySlotButton(
           slot: AbilitySlot.fireChakram,
           set: AbilitySetType.fire,
@@ -1693,17 +1704,8 @@ class GameHudOverlay extends StatelessWidget {
           currentEnergy: snap.heroEnergy,
           statusText: chakramStatus,
           isHighlighted: chakramIsFreeControl,
+          isAvailable: !chakramIsReturning,
           accent: const Color(0xFFFB923C),
-        ),
-        const SizedBox(width: 6),
-        _buildAbilitySlotButton(
-          slot: AbilitySlot.fireChain,
-          set: AbilitySetType.fire,
-          cost: chainCost,
-          currentEnergy: snap.heroEnergy,
-          statusText: chainStatus,
-          isHighlighted: snap.fireSpiritActive,
-          accent: const Color(0xFFEF4444),
         ),
         const SizedBox(width: 6),
         _buildAbilitySlotButton(
@@ -1714,6 +1716,26 @@ class GameHudOverlay extends StatelessWidget {
           statusText: spiritStatus,
           isHighlighted: snap.fireSpiritActive,
           accent: const Color(0xFFFACC15),
+        ),
+        const SizedBox(width: 6),
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireEnsnare,
+          set: AbilitySetType.fire,
+          cost: chainCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: chainStatus,
+          isHighlighted: snap.fireSpiritActive,
+          accent: const Color(0xFFEF4444),
+        ),
+        const SizedBox(width: 6),
+        _buildAbilitySlotButton(
+          slot: AbilitySlot.fireShield,
+          set: AbilitySetType.fire,
+          cost: shieldCost,
+          currentEnergy: snap.heroEnergy,
+          statusText: shieldStatus,
+          isHighlighted: snap.isFireShieldActive,
+          accent: const Color(0xFFF97316),
         ),
       ];
     } else {
@@ -1746,7 +1768,7 @@ class GameHudOverlay extends StatelessWidget {
 
       skillButtons = [
         _buildAbilitySlotButton(
-          slot: AbilitySlot.fireShield,
+          slot: AbilitySlot.fireChakram,
           set: AbilitySetType.sonic,
           cost: sonic.ultraSonicDash.energyCost,
           currentEnergy: snap.heroEnergy,
@@ -1756,7 +1778,7 @@ class GameHudOverlay extends StatelessWidget {
         ),
         const SizedBox(width: 6),
         _buildAbilitySlotButton(
-          slot: AbilitySlot.fireChakram,
+          slot: AbilitySlot.fireSpirit,
           set: AbilitySetType.sonic,
           cost: sonic.ultraSonicClap.energyCost,
           currentEnergy: snap.heroEnergy,
@@ -1766,7 +1788,7 @@ class GameHudOverlay extends StatelessWidget {
         ),
         const SizedBox(width: 6),
         _buildAbilitySlotButton(
-          slot: AbilitySlot.fireChain,
+          slot: AbilitySlot.fireEnsnare,
           set: AbilitySetType.sonic,
           cost: sonic.kineticArmor.energyCost,
           currentEnergy: snap.heroEnergy,
@@ -1776,7 +1798,7 @@ class GameHudOverlay extends StatelessWidget {
         ),
         const SizedBox(width: 6),
         _buildAbilitySlotButton(
-          slot: AbilitySlot.fireSpirit,
+          slot: AbilitySlot.fireShield,
           set: AbilitySetType.sonic,
           cost: sonic.overcharge.energyCost,
           currentEnergy: snap.heroEnergy,

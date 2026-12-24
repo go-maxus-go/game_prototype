@@ -209,11 +209,11 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
       padding: const EdgeInsets.all(12),
       children: [
         _sectionCard(
-          title: 'Unified Movement & Turn-Boost Physics',
+          title: 'Physics Movement (Mass / Force / Friction / Circle Cheat)',
           accent: const Color(0xFF34D399),
           children: [
             _sliderRow(
-              label: 'Regular Run Speed (Base)',
+              label: 'Regular Run Speed (Base Cap for F/m)',
               valueText: '${cfg.hero.runSpeed.round()} px/s',
               value: cfg.hero.runSpeed.clamp(100.0, 1000.0),
               min: 100.0,
@@ -225,58 +225,89 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: 'Base Acceleration (0 -> Run Speed)',
-              valueText: '${cfg.movement.baseAcceleration.round()} px/s²',
-              value: cfg.movement.baseAcceleration.clamp(100.0, 10000.0),
-              min: 100.0,
+              label: 'Hero Mass (m)',
+              valueText: '${cfg.movement.heroMass.round()} kg',
+              value: cfg.movement.heroMass.clamp(5.0, 300.0),
+              min: 5.0,
+              max: 300.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(heroMass: v.roundToDouble()),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Hero Force (F -> a = F / m)',
+              valueText:
+                  '${cfg.movement.heroForce.round()} N (${cfg.movement.linearAccelerationPxPerSec2.round()} px/s²)',
+              value: cfg.movement.heroForce.clamp(50.0, 10000.0),
+              min: 50.0,
               max: 10000.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   movement: cfg.movement.copyWith(
-                    baseAcceleration: v.roundToDouble(),
+                    heroForce: v.roundToDouble(),
                   ),
                 ),
               ),
             ),
             _sliderRow(
-              label: 'Turn Speed Boost (+X% per 45° Turned)',
-              valueText:
-                  '+${cfg.movement.turnBoostPercentPer45Deg.toStringAsFixed(2)}%',
-              value: cfg.movement.turnBoostPercentPer45Deg.clamp(0.0, 200.0),
-              min: 0.0,
-              max: 200.0,
+              label: 'Hero Radius (Min Pivot Radius & Hitbox)',
+              valueText: '${cfg.hero.hitboxRadius.round()} px',
+              value: cfg.hero.hitboxRadius.clamp(6.0, 150.0),
+              min: 6.0,
+              max: 150.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
-                  movement: cfg.movement.copyWith(turnBoostPercentPer45Deg: v),
-                ),
-              ),
-            ),
-            _checkboxRow(
-              label: 'Calculate Turn Boost from Base Run Speed',
-              description: cfg.movement.boostFromBaseSpeed
-                  ? 'Checked: +X% boost is a percentage of regular Base Run Speed (additive)'
-                  : 'Unchecked: +X% boost is a percentage of Current Speed (multiplicative)',
-              value: cfg.movement.boostFromBaseSpeed,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  movement: cfg.movement.copyWith(boostFromBaseSpeed: v),
+                  hero: cfg.hero.copyWith(hitboxRadius: v.roundToDouble()),
                 ),
               ),
             ),
             _sliderRow(
-              label: 'Boost Diminishing Power (Higher Speed = Lower X%)',
-              valueText: cfg.movement.turnBoostDiminishPower.toStringAsFixed(2),
-              value: cfg.movement.turnBoostDiminishPower.clamp(0.0, 5.0),
+              label: 'Friction Coefficient (mu -> R_min = v² / mu·g)',
+              valueText:
+                  '${cfg.movement.frictionCoefficient.toStringAsFixed(2)} (${(cfg.movement.frictionCoefficient * 981.0).round()} px/s²)',
+              value: cfg.movement.frictionCoefficient.clamp(0.0, 10.0),
+              min: 0.0,
+              max: 10.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(frictionCoefficient: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Cheating Coefficient (Circle Extra Accel = mu × c × g)',
+              valueText:
+                  '${cfg.movement.cheatAccelerationCoefficient.toStringAsFixed(2)} (+${(cfg.movement.frictionCoefficient * cfg.movement.cheatAccelerationCoefficient * 981.0).round()} px/s²)',
+              value: cfg.movement.cheatAccelerationCoefficient.clamp(0.0, 5.0),
               min: 0.0,
               max: 5.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
-                  movement: cfg.movement.copyWith(turnBoostDiminishPower: v),
+                  movement: cfg.movement.copyWith(
+                    cheatAccelerationCoefficient: v,
+                  ),
                 ),
               ),
             ),
             _sliderRow(
-              label: 'Committed Turn Arc for Full Boost (Anti-Spam)',
+              label: 'Linear Excess Drag (Above Run Speed)',
+              valueText:
+                  '${cfg.movement.linearExcessDragPerSecond.toStringAsFixed(2)} /s',
+              value: cfg.movement.linearExcessDragPerSecond.clamp(0.0, 5.0),
+              min: 0.0,
+              max: 5.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(
+                    linearExcessDragPerSecond: v,
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Full-Accel Turn Angle (Anti-Spam; >= angle = max)',
               valueText: cfg.movement.turnCommitFullDegrees <= 0.1
                   ? 'OFF (0°)'
                   : '${cfg.movement.turnCommitFullDegrees.round()}°',
@@ -307,6 +338,32 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                 ),
               ),
             _sliderRow(
+              label: 'Opposite-Direction Brake (× Friction mu·g)',
+              valueText:
+                  '${cfg.movement.oppositeBrakeMultiplier.toStringAsFixed(2)}x (${(cfg.movement.frictionCoefficient * cfg.movement.oppositeBrakeMultiplier * 981.0).round()} px/s²)',
+              value: cfg.movement.oppositeBrakeMultiplier.clamp(0.0, 5.0),
+              min: 0.0,
+              max: 5.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(oppositeBrakeMultiplier: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'No-Input Friction Stop (× Friction mu·g)',
+              valueText:
+                  '${cfg.movement.noInputBrakeMultiplier.toStringAsFixed(2)}x (${(cfg.movement.frictionCoefficient * cfg.movement.noInputBrakeMultiplier * 981.0).round()} px/s²)',
+              value: cfg.movement.noInputBrakeMultiplier.clamp(0.0, 5.0),
+              min: 0.0,
+              max: 5.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  movement: cfg.movement.copyWith(noInputBrakeMultiplier: v),
+                ),
+              ),
+            ),
+            _sliderRow(
               label: 'Max Speed Cap (× Run Speed)',
               valueText:
                   '${cfg.movement.maxSpeedRunMultiplier.toStringAsFixed(1)}x (${(cfg.hero.runSpeed * cfg.movement.maxSpeedRunMultiplier).round()} px/s)',
@@ -316,117 +373,6 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   movement: cfg.movement.copyWith(maxSpeedRunMultiplier: v),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Straight-Line Excess Speed Decay (No Rotation)',
-              valueText:
-                  '${cfg.movement.straightExcessDecayPerSecond.round()} px/s²',
-              value: cfg.movement.straightExcessDecayPerSecond.clamp(
-                0.0,
-                2500.0,
-              ),
-              min: 0.0,
-              max: 2500.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  movement: cfg.movement.copyWith(
-                    straightExcessDecayPerSecond: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Base Rotation Speed (at Low/Run Speed)',
-              valueText:
-                  '${cfg.movement.baseTurnRateDegreesPerSecond.round()}°/s',
-              value: cfg.movement.baseTurnRateDegreesPerSecond.clamp(
-                0.0,
-                720.0,
-              ),
-              min: 0.0,
-              max: 720.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  movement: cfg.movement.copyWith(
-                    baseTurnRateDegreesPerSecond: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Rotation Slowdown Rate vs Speed (Scale)',
-              valueText:
-                  '${cfg.movement.highSpeedTurnPenaltyScale.toStringAsFixed(2)}x',
-              value: cfg.movement.highSpeedTurnPenaltyScale.clamp(0.0, 10.0),
-              min: 0.0,
-              max: 10.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  movement: cfg.movement.copyWith(highSpeedTurnPenaltyScale: v),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Rotation Slowdown Curve vs Speed (Power)',
-              valueText: cfg.movement.highSpeedTurnPenaltyPower.toStringAsFixed(
-                2,
-              ),
-              value: cfg.movement.highSpeedTurnPenaltyPower.clamp(0.0, 5.0),
-              min: 0.0,
-              max: 5.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  movement: cfg.movement.copyWith(highSpeedTurnPenaltyPower: v),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Min Rotation Speed Floor (at High Speed)',
-              valueText:
-                  '${cfg.movement.minTurnRateDegreesPerSecond.round()}°/s',
-              value: cfg.movement.minTurnRateDegreesPerSecond.clamp(0.0, 720.0),
-              min: 0.0,
-              max: 720.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  movement: cfg.movement.copyWith(
-                    minTurnRateDegreesPerSecond: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'Opposite-Direction Brake (135°–180° Rear Cone)',
-              valueText:
-                  '${cfg.movement.oppositeBrakeDeceleration.round()} px/s²',
-              value: cfg.movement.oppositeBrakeDeceleration.clamp(
-                100.0,
-                10000.0,
-              ),
-              min: 100.0,
-              max: 10000.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  movement: cfg.movement.copyWith(
-                    oppositeBrakeDeceleration: v.roundToDouble(),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: 'No-Input Stop Deceleration (Keys Released)',
-              valueText:
-                  '${cfg.movement.noInputStopDeceleration.round()} px/s²',
-              value: cfg.movement.noInputStopDeceleration.clamp(0.0, 10000.0),
-              min: 0.0,
-              max: 10000.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  movement: cfg.movement.copyWith(
-                    noInputStopDeceleration: v.roundToDouble(),
-                  ),
                 ),
               ),
             ),
@@ -538,7 +484,7 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
         ),
         const SizedBox(height: 10),
         _sectionCard(
-          title: 'Energy & Fire Abilities (U / I / O / P)',
+          title: 'F1 Energy & Fire Abilities (U / I / O / P)',
           accent: const Color(0xFFF97316),
           children: [
             _sliderRow(
@@ -578,49 +524,86 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: '[U] Fire Shield Cost / Absorb',
-              valueText:
-                  '${cfg.abilities.fireShield.energyCost.round()} EN • ${cfg.abilities.fireShield.absorbDamage.round()} HP',
-              value: cfg.abilities.fireShield.absorbDamage.clamp(50.0, 800.0),
-              min: 50.0,
-              max: 800.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  abilities: cfg.abilities.copyWith(
-                    fireShield: cfg.abilities.fireShield.copyWith(
-                      absorbDamage: v.roundToDouble(),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: '[U] Fire Shield DPS / Duration',
-              valueText:
-                  '${cfg.abilities.fireShield.damagePerSecond.round()} DPS • ${cfg.abilities.fireShield.durationSeconds.round()}s',
-              value: cfg.abilities.fireShield.damagePerSecond.clamp(0.0, 150.0),
+              label: '[U] Fire Chakram Mana Cost',
+              valueText: '${cfg.abilities.fireChakram.energyCost.round()} EN',
+              value: cfg.abilities.fireChakram.energyCost.clamp(0.0, 100.0),
               min: 0.0,
-              max: 150.0,
-              onChanged: (v) => _emitSliderConfig(
-                cfg.copyWith(
-                  abilities: cfg.abilities.copyWith(
-                    fireShield: cfg.abilities.fireShield.copyWith(
-                      damagePerSecond: v.roundToDouble(),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            _sliderRow(
-              label: '[I] Fire Chakram DPS',
-              valueText: '${cfg.abilities.fireChakram.damagePerSecond.round()} DPS',
-              value: cfg.abilities.fireChakram.damagePerSecond.clamp(10.0, 300.0),
-              min: 10.0,
-              max: 300.0,
+              max: 100.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   abilities: cfg.abilities.copyWith(
                     fireChakram: cfg.abilities.fireChakram.copyWith(
+                      energyCost: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Fire Chakram Damage (% Max HP/s)',
+              valueText:
+                  '${cfg.abilities.fireChakram.damageMaxHpPercentPerSecond.toStringAsFixed(1)}%/s',
+              value: cfg.abilities.fireChakram.damageMaxHpPercentPerSecond
+                  .clamp(0.0, 50.0),
+              min: 0.0,
+              max: 50.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireChakram: cfg.abilities.fireChakram.copyWith(
+                      damageMaxHpPercentPerSecond: v,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Fire Chakram Ensnared (% Max HP/s)',
+              valueText:
+                  '${cfg.abilities.fireChakram.ensnaredDamageMaxHpPercentPerSecond.toStringAsFixed(1)}%/s',
+              value: cfg
+                  .abilities
+                  .fireChakram
+                  .ensnaredDamageMaxHpPercentPerSecond
+                  .clamp(0.0, 100.0),
+              min: 0.0,
+              max: 100.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireChakram: cfg.abilities.fireChakram.copyWith(
+                      ensnaredDamageMaxHpPercentPerSecond: v,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[I] Fire Spirit Mana Cost',
+              valueText: '${cfg.abilities.fireSpirit.energyCost.round()} EN',
+              value: cfg.abilities.fireSpirit.energyCost.clamp(0.0, 100.0),
+              min: 0.0,
+              max: 100.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireSpirit: cfg.abilities.fireSpirit.copyWith(
+                      energyCost: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[I] Fire Spirit Damage (DPS)',
+              valueText: '${cfg.abilities.fireSpirit.damagePerSecond.round()} DPS',
+              value: cfg.abilities.fireSpirit.damagePerSecond.clamp(0.0, 300.0),
+              min: 0.0,
+              max: 300.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireSpirit: cfg.abilities.fireSpirit.copyWith(
                       damagePerSecond: v.roundToDouble(),
                     ),
                   ),
@@ -628,11 +611,27 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: '[O] Fire Chain DPS / Root',
+              label: '[O] Fire Ensnare Mana Cost',
+              valueText: '${cfg.abilities.fireChain.energyCost.round()} EN',
+              value: cfg.abilities.fireChain.energyCost.clamp(0.0, 100.0),
+              min: 0.0,
+              max: 100.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireChain: cfg.abilities.fireChain.copyWith(
+                      energyCost: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[O] Fire Ensnare Damage (DPS)',
               valueText:
                   '${cfg.abilities.fireChain.damagePerSecond.round()} DPS • ${cfg.abilities.fireChain.durationSeconds.toStringAsFixed(1)}s',
-              value: cfg.abilities.fireChain.damagePerSecond.clamp(10.0, 300.0),
-              min: 10.0,
+              value: cfg.abilities.fireChain.damagePerSecond.clamp(0.0, 300.0),
+              min: 0.0,
               max: 300.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
@@ -645,16 +644,49 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: '[P] Fire Spirit DPS',
-              valueText: '${cfg.abilities.fireSpirit.damagePerSecond.round()} DPS',
-              value: cfg.abilities.fireSpirit.damagePerSecond.clamp(10.0, 200.0),
-              min: 10.0,
+              label: '[P] Fire Shield Mana Cost',
+              valueText: '${cfg.abilities.fireShield.energyCost.round()} EN',
+              value: cfg.abilities.fireShield.energyCost.clamp(0.0, 100.0),
+              min: 0.0,
+              max: 100.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireShield: cfg.abilities.fireShield.copyWith(
+                      energyCost: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[P] Fire Shield Damage (DPS)',
+              valueText:
+                  '${cfg.abilities.fireShield.damagePerSecond.round()} DPS • ${cfg.abilities.fireShield.durationSeconds.round()}s',
+              value: cfg.abilities.fireShield.damagePerSecond.clamp(0.0, 200.0),
+              min: 0.0,
               max: 200.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   abilities: cfg.abilities.copyWith(
-                    fireSpirit: cfg.abilities.fireSpirit.copyWith(
+                    fireShield: cfg.abilities.fireShield.copyWith(
                       damagePerSecond: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[P] Fire Shield Absorb Barrier',
+              valueText: '${cfg.abilities.fireShield.absorbDamage.round()} HP',
+              value: cfg.abilities.fireShield.absorbDamage.clamp(50.0, 1000.0),
+              min: 50.0,
+              max: 1000.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    fireShield: cfg.abilities.fireShield.copyWith(
+                      absorbDamage: v.roundToDouble(),
                     ),
                   ),
                 ),
@@ -688,19 +720,60 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
-              label: '[U] Sonic Dash Speed / Distance',
+              label: '[U] Sonic Dash Mana Cost',
               valueText:
-                  '${cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier.toStringAsFixed(1)}x spd • ${cfg.abilities.sonicSet.ultraSonicDash.dashDistanceMultiplier.toStringAsFixed(1)}x dist',
+                  '${cfg.abilities.sonicSet.ultraSonicDash.energyCost.round()} EN',
+              value: cfg.abilities.sonicSet.ultraSonicDash.energyCost.clamp(
+                0.0,
+                100.0,
+              ),
+              min: 0.0,
+              max: 100.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
+                          .copyWith(energyCost: v.roundToDouble()),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Sonic Dash Speed',
+              valueText:
+                  '${cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier.toStringAsFixed(2)}x spd • ${cfg.abilities.sonicSet.ultraSonicDash.dashDistanceMultiplier.toStringAsFixed(1)}x dist',
               value: cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier
-                  .clamp(1.0, 10.0),
+                  .clamp(1.0, 12.0),
               min: 1.0,
-              max: 10.0,
+              max: 12.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   abilities: cfg.abilities.copyWith(
                     sonicSet: cfg.abilities.sonicSet.copyWith(
                       ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
                           .copyWith(dashSpeedMultiplier: v),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[U] Hold Sonic Run Energy / sec',
+              valueText:
+                  '${cfg.abilities.sonicSet.ultraSonicDash.holdEnergyCostPerSecond.toStringAsFixed(1)} EN/s',
+              value: cfg.abilities.sonicSet.ultraSonicDash
+                  .holdEnergyCostPerSecond
+                  .clamp(0.0, 10.0),
+              min: 0.0,
+              max: 10.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicDash: cfg.abilities.sonicSet.ultraSonicDash
+                          .copyWith(holdEnergyCostPerSecond: v),
                     ),
                   ),
                 ),
@@ -729,6 +802,27 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
+              label: '[I] Sonic Clap Mana Cost',
+              valueText:
+                  '${cfg.abilities.sonicSet.ultraSonicClap.energyCost.round()} EN',
+              value: cfg.abilities.sonicSet.ultraSonicClap.energyCost.clamp(
+                0.0,
+                100.0,
+              ),
+              min: 0.0,
+              max: 100.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      ultraSonicClap: cfg.abilities.sonicSet.ultraSonicClap
+                          .copyWith(energyCost: v.roundToDouble()),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
               label: '[I] Sonic Clap Disorient Bonus DMG',
               valueText:
                   '+${cfg.abilities.sonicSet.ultraSonicClap.damageTakenBonusPercent.round()}% (${cfg.abilities.sonicSet.ultraSonicClap.durationSeconds.toStringAsFixed(1)}s)',
@@ -743,6 +837,27 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                     sonicSet: cfg.abilities.sonicSet.copyWith(
                       ultraSonicClap: cfg.abilities.sonicSet.ultraSonicClap
                           .copyWith(damageTakenBonusPercent: v.roundToDouble()),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[O] Kinetic Armor Mana Cost',
+              valueText:
+                  '${cfg.abilities.sonicSet.kineticArmor.energyCost.round()} EN',
+              value: cfg.abilities.sonicSet.kineticArmor.energyCost.clamp(
+                0.0,
+                100.0,
+              ),
+              min: 0.0,
+              max: 100.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      kineticArmor: cfg.abilities.sonicSet.kineticArmor
+                          .copyWith(energyCost: v.roundToDouble()),
                     ),
                   ),
                 ),
@@ -765,6 +880,28 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
                           .copyWith(
                             maxDamageReductionPercent: v.roundToDouble(),
                           ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: '[P] Overcharge Mana Cost',
+              valueText:
+                  '${cfg.abilities.sonicSet.overcharge.energyCost.round()} EN',
+              value: cfg.abilities.sonicSet.overcharge.energyCost.clamp(
+                0.0,
+                100.0,
+              ),
+              min: 0.0,
+              max: 100.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  abilities: cfg.abilities.copyWith(
+                    sonicSet: cfg.abilities.sonicSet.copyWith(
+                      overcharge: cfg.abilities.sonicSet.overcharge.copyWith(
+                        energyCost: v.roundToDouble(),
+                      ),
                     ),
                   ),
                 ),
@@ -1087,6 +1224,19 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               ),
             ),
             _sliderRow(
+              label: 'Battle Room Size (x Camera)',
+              valueText:
+                  '${cfg.battleRoom.cameraSizeMultiplier.toStringAsFixed(2)}x',
+              value: cfg.battleRoom.cameraSizeMultiplier.clamp(1.0, 6.0),
+              min: 1.0,
+              max: 6.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(cameraSizeMultiplier: v),
+                ),
+              ),
+            ),
+            _sliderRow(
               label: 'Battle Spawn Interval',
               valueText:
                   '${cfg.battleRoom.spawnIntervalSeconds.toStringAsFixed(1)}s',
@@ -1096,6 +1246,77 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   battleRoom: cfg.battleRoom.copyWith(spawnIntervalSeconds: v),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Monsters Per Spawn (Start)',
+              valueText: '${cfg.battleRoom.baseMonstersPerSpawn}',
+              value: cfg.battleRoom.baseMonstersPerSpawn
+                  .toDouble()
+                  .clamp(1.0, 10.0),
+              min: 1.0,
+              max: 10.0,
+              divisions: 9,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(
+                    baseMonstersPerSpawn: v.round(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Add Extra Monsters Every',
+              valueText: cfg.battleRoom.extraMonsterIntervalSeconds <= 0.0
+                  ? 'OFF'
+                  : '${cfg.battleRoom.extraMonsterIntervalSeconds.round()}s (${(cfg.battleRoom.extraMonsterIntervalSeconds / 60.0).toStringAsFixed(1)}m)',
+              value: cfg.battleRoom.extraMonsterIntervalSeconds.clamp(
+                0.0,
+                300.0,
+              ),
+              min: 0.0,
+              max: 300.0,
+              divisions: 30,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(
+                    extraMonsterIntervalSeconds: v.roundToDouble(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Extra Monsters Added / Step',
+              valueText: '+${cfg.battleRoom.extraMonstersPerInterval}',
+              value: cfg.battleRoom.extraMonstersPerInterval
+                  .toDouble()
+                  .clamp(0.0, 5.0),
+              min: 0.0,
+              max: 5.0,
+              divisions: 5,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(
+                    extraMonstersPerInterval: v.round(),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Max Active Monsters',
+              valueText: '${cfg.battleRoom.maxActiveMonsters}',
+              value: cfg.battleRoom.maxActiveMonsters
+                  .toDouble()
+                  .clamp(5.0, 100.0),
+              min: 5.0,
+              max: 100.0,
+              divisions: 19,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(
+                    maxActiveMonsters: v.round(),
+                  ),
                 ),
               ),
             ),

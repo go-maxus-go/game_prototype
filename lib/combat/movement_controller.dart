@@ -8,7 +8,7 @@ import 'combat_controller.dart';
 enum MovementState {
   idle('IDLE'),
   moving('RUN'),
-  boosting('BOOST'),
+  boosting('CIRCLE+'),
   braking('BRAKE');
 
   const MovementState(this.label);
@@ -48,26 +48,36 @@ abstract final class WasdBits {
   }
 }
 
-/// Unified combat + traversal movement controller.
+/// Real-world Newtonian + Circular Grip physics movement controller with
+/// tangential "cheating" acceleration on curved/circular paths.
 ///
-/// Rules:
-/// 1. Base speed is regular `hero.runSpeed` (no walk/run split, no double-tap dashes).
-/// 2. Changing direction rotates the velocity vector smoothly toward WASD; while
-///    actively turning, the hero accelerates continuously by `X%` per 45 degrees
-///    turned, where `X` diminishes as speed grows.
-/// 3. Holding one straight direction above `runSpeed` (no rotation) decays excess
-///    speed smoothly back toward `runSpeed`.
-/// 4. Pressing an opposite direction (rear cone 135°..180°) rapidly brakes to a
-///    near-stop and immediately launches in the new direction.
-/// 5. Rotation rate is fast at regular speed (nimble in close fights) and slows
-///    down at higher speeds (wider sinusoidal arcs during fast travel).
-/// 6. Releasing all direction keys stops the hero quickly.
+/// Physics rules (100 px = 1 meter, g = 981 px/s²):
+/// 1. **Newton's 2nd Law**: Linear propulsion acceleration is `a = (F / m) * 100`
+///    up to regular `hero.runSpeed`.
+/// 2. **No-Slip Circular Grip**: Max centripetal acceleration without losing
+///    ground contact is `a_grip = mu * g`. The minimum turn radius at speed `v` is:
+///    `R_min(v) = max(heroRadius, v^2 / (mu * g))`, giving angular turn rate
+///    `omega(v) = v / R_min(v)`. Recalculated dynamically every frame!
+/// 3. **Circular "Cheating" Acceleration**: While actively turning on a circle,
+///    tangential acceleration `mu * cheatCoeff * g` is added, scaled by the
+///    45° committed-turn anti-spam ramp (`0° -> 45°` ramps from 0 to max;
+///    `>= 45°` and full circles stay at maximum acceleration!).
+/// 4. **Linear Excess Drag**: When speed exceeds regular `runSpeed`, a gentle
+///    linear drag (`linearExcessDragPerSecond * (v - runSpeed)`) slows the hero
+///    smoothly back down toward `runSpeed` when running straight.
+/// 5. **Opposite-Direction Friction Brake (135°..180°)**: Rapidly brakes using
+///    ground friction (`mu * g * oppositeBrakeMultiplier`) then launches in the
+///    new direction.
+/// 6. **Quick Friction Stop**: Releasing all keys stops cleanly using ground
+///    friction (`mu * g * noInputBrakeMultiplier`).
 class HeroMovementController {
   HeroMovementController({required this._config});
 
-  /// Threshold for the opposite-direction rear braking cone (135°..180°).
-  /// Slightly below 135° so exact 135° diagonals (e.g. S+A / S+D while going North)
-  /// reliably enter rapid brake regardless of float rounding.
+  /// Physical scale: 100 pixels = 1 meter -> g = 9.81 m/s² = 981 px/s².
+  static const double pixelsPerMeter = 100.0;
+  static const double gravityPxPerSec2 = 981.0;
+
+  /// Rear braking cone threshold (135°..180°; 134° guards float rounding on exact 135°).
   static const double _rearBrakeThresholdRad = 134.0 * (math.pi / 180.0);
   static const double _standstillSpeedEpsilon = 12.0;
   static const double _alignedAngleEpsilonRad = 0.25 * (math.pi / 180.0);
@@ -88,10 +98,10 @@ class HeroMovementController {
   double peakSpeed = 0.0;
   bool isOnOffTrackRough = false;
 
-  // Anti-spam continuous turn-arc commitment tracking:
-  // Counts degrees rotated continuously in the same direction (+1 CW, -1 CCW).
-  // Reversing turn direction or straightening out resets it to 0, so rapid A/D
-  // jittering yields minimal boost compared to committed W+A <-> W+D carves.
+  // Anti-spam continuous same-direction turn arc tracker (+1 CW, -1 CCW).
+  // Resets on reversing turn direction or straightening out:
+  // - Rapid W + A/D spam stays near 0° -> low acceleration.
+  // - Committed 45° turn or continuous circle reaches >= 45° -> 100% max acceleration!
   double _continuousTurnDegrees = 0.0;
   int _lastTurnSign = 0;
 
@@ -117,52 +127,50 @@ class HeroMovementController {
 
   Direction8? get heldDirection => WasdBits.toDirection8(_heldMask);
 
-  /// Live effective rotation speed (deg/s) at the hero's current speed.
-  double get currentTurnRateDegreesPerSecond => _turnRateDegForSpeed(
-    currentSpeed,
-    baseRunSpeed: _baseRunSpeed,
-  );
-
-  /// Live effective turn-boost percentage per 45° turned at current speed.
-  double get currentTurnBoostPercentPer45Deg => _turnBoostPercentForSpeed(
-    currentSpeed,
-    baseRunSpeed: _baseRunSpeed,
-  );
-
   double get _baseRunSpeed =>
       _config.hero.runSpeed * _externalMoveSpeedMultiplier;
 
-  double _turnRateDegForSpeed(double speed, {required double baseRunSpeed}) {
-    final mv = _config.movement;
-    final baseTurn = mv.baseTurnRateDegreesPerSecond;
-    if (baseTurn <= 0.0) return 0.0;
-    if (speed <= baseRunSpeed ||
-        mv.highSpeedTurnPenaltyPower <= 0.0 ||
-        mv.highSpeedTurnPenaltyScale <= 0.0) {
-      return baseTurn;
-    }
-    final excessSpeed = math.max(0.0, speed - baseRunSpeed);
-    final effectiveDenom =
-        baseRunSpeed + mv.highSpeedTurnPenaltyScale * excessSpeed;
-    final ratio = (baseRunSpeed / math.max(effectiveDenom, 1.0)).clamp(0.0, 1.0);
-    final scaled =
-        baseTurn * math.pow(ratio, mv.highSpeedTurnPenaltyPower).toDouble();
-    final floor = math.min(baseTurn, mv.minTurnRateDegreesPerSecond);
-    return math.max(floor, scaled);
+  /// Linear propulsion acceleration `a = (F / m) * 100` in px/s².
+  double get linearAccelerationPxPerSec2 =>
+      _config.movement.linearAccelerationPxPerSec2;
+
+  /// Max lateral ground-grip acceleration `mu * g` in px/s².
+  double get gripAccelerationPxPerSec2 =>
+      _config.movement.frictionCoefficient * gravityPxPerSec2;
+
+  /// Max circular "cheating" tangential acceleration `mu * cheatCoeff * g` in px/s².
+  double get maxCircleCheatAccelerationPxPerSec2 =>
+      _config.movement.frictionCoefficient *
+      _config.movement.cheatAccelerationCoefficient *
+      gravityPxPerSec2;
+
+  /// Minimum no-slip turn radius `R_min(v) = max(heroRadius, v^2 / (mu * g))` at [speed].
+  double minTurnRadiusPxForSpeed(double speed) {
+    final heroRadius = _config.hero.hitboxRadius;
+    final grip = gripAccelerationPxPerSec2;
+    if (grip <= 1e-4) return double.infinity;
+    final physicsRadius = (speed * speed) / grip;
+    return math.max(heroRadius, physicsRadius);
   }
 
-  double _turnBoostPercentForSpeed(
-    double speed, {
-    required double baseRunSpeed,
-  }) {
-    final mv = _config.movement;
-    final baseBoost = mv.turnBoostPercentPer45Deg;
-    if (baseBoost <= 0.0) return 0.0;
-    if (speed <= baseRunSpeed || mv.turnBoostDiminishPower <= 0.0) {
-      return baseBoost;
-    }
-    final ratio = (baseRunSpeed / math.max(speed, 1.0)).clamp(0.0, 1.0);
-    return baseBoost * math.pow(ratio, mv.turnBoostDiminishPower).toDouble();
+  /// Live minimum no-slip turn radius at the hero's current speed (px).
+  double get currentMinTurnRadiusPx => minTurnRadiusPxForSpeed(currentSpeed);
+
+  /// Maximum angular turn rate `omega = v / R_min(v)` in rad/s at [speed].
+  double turnRateRadPerSecForSpeed(double speed) {
+    final grip = gripAccelerationPxPerSec2;
+    if (grip <= 1e-4 || speed <= 1e-4) return 0.0;
+    final rMin = minTurnRadiusPxForSpeed(speed);
+    if (!rMin.isFinite || rMin <= 1e-4) return 0.0;
+    return speed / rMin;
+  }
+
+  /// Live effective rotation speed (deg/s) at the hero's current speed.
+  double get currentTurnRateDegreesPerSecond {
+    final refSpeed = currentSpeed > _standstillSpeedEpsilon
+        ? currentSpeed
+        : _baseRunSpeed;
+    return turnRateRadPerSecForSpeed(refSpeed) * (180.0 / math.pi);
   }
 
   void updateConfig(GameConfig newConfig) {
@@ -264,7 +272,7 @@ class HeroMovementController {
     );
   }
 
-  /// Advances unified turn-boost locomotion by [dt].
+  /// Advances physical mass/force + no-slip circle grip + cheating locomotion by [dt].
   /// Returns the displacement vector (`velocity * dt`) to apply.
   Vector2 update(
     double dt, {
@@ -287,6 +295,8 @@ class HeroMovementController {
 
     final mv = _config.movement;
     final baseRun = _baseRunSpeed;
+    final linearAccel = linearAccelerationPxPerSec2;
+    final gripAccel = gripAccelerationPxPerSec2;
     final applyOffTrackFriction = isOffTrack && mv.offTrackFrictionEnabled;
     isOnOffTrackRough = applyOffTrackFriction;
 
@@ -316,7 +326,7 @@ class HeroMovementController {
 
     final wishDir = heldDirection;
 
-    // 1. No direction held -> stop quickly!
+    // 1. No direction held -> quick friction stop (mu * g * noInputBrakeMultiplier)
     if (wishDir == null) {
       _continuousTurnDegrees = 0.0;
       _lastTurnSign = 0;
@@ -325,7 +335,8 @@ class HeroMovementController {
         state = MovementState.idle;
         return Vector2.zero();
       }
-      final nextSpeed = math.max(0.0, speed - mv.noInputStopDeceleration * dt);
+      final stopDecel = gripAccel * mv.noInputBrakeMultiplier;
+      final nextSpeed = math.max(0.0, speed - stopDecel * dt);
       if (nextSpeed <= 1.0) {
         _velocity.setZero();
         state = MovementState.idle;
@@ -343,20 +354,17 @@ class HeroMovementController {
 
     final wishAngle = wishDir.angleRadians;
 
-    // 2. Starting from standstill -> launch cleanly in the held WASD direction
+    // 2. Starting from standstill -> launch via Newton's 2nd law (a = F / m)
     if (speed < _standstillSpeedEpsilon) {
       _continuousTurnDegrees = 0.0;
       _lastTurnSign = 0;
       _facingAngleRadians = wishAngle;
-      final nextSpeed = math.min(
-        effectiveBaseRun,
-        speed + mv.baseAcceleration * dt,
-      );
+      final nextSpeed = math.min(effectiveBaseRun, speed + linearAccel * dt);
       _velocity.setValues(
         math.cos(wishAngle) * nextSpeed,
         math.sin(wishAngle) * nextSpeed,
       );
-      state = MovementState.moving;
+      state = nextSpeed > 0.0 ? MovementState.moving : MovementState.idle;
       if (nextSpeed > peakSpeed) peakSpeed = nextSpeed;
       return _velocity * dt;
     }
@@ -365,21 +373,17 @@ class HeroMovementController {
     final diff = normalizeAngleRadians(wishAngle - velAngle);
     final absDiff = diff.abs();
 
-    // 3. Opposite direction rear cone (135°..180°) -> rapid brake, then launch in new direction!
+    // 3. Opposite direction rear cone (135°..180°) -> rapid friction brake, then reverse!
     if (absDiff >= _rearBrakeThresholdRad) {
       _continuousTurnDegrees = 0.0;
       _lastTurnSign = 0;
-      final brakeDecel = mv.oppositeBrakeDeceleration;
+      final brakeDecel = gripAccel * mv.oppositeBrakeMultiplier;
       final brakeDrop = brakeDecel * dt;
       if (brakeDecel > 0.0 && speed <= brakeDrop + _standstillSpeedEpsilon) {
-        // Finished braking within this step -> immediately flip to the new direction!
         final timeToStop = brakeDecel > 1e-6 ? (speed / brakeDecel) : 0.0;
         final leftoverDt = math.max(0.0, dt - timeToStop);
         _facingAngleRadians = wishAngle;
-        final launchSpeed = math.min(
-          effectiveBaseRun,
-          mv.baseAcceleration * leftoverDt,
-        );
+        final launchSpeed = math.min(effectiveBaseRun, linearAccel * leftoverDt);
         _velocity.setValues(
           math.cos(wishAngle) * launchSpeed,
           math.sin(wishAngle) * launchSpeed,
@@ -398,16 +402,20 @@ class HeroMovementController {
       return _velocity * dt;
     }
 
-    // 4. Forward or carving turn (< 135°):
-    //    Rotate smoothly toward wishAngle at a speed-dependent turn rate.
-    final turnRateDeg = _turnRateDegForSpeed(speed, baseRunSpeed: baseRun);
-    final maxTurnRad = (turnRateDeg * math.pi / 180.0) * dt;
+    // 4. Forward or circular carve (< 135°):
+    //    Recalculate minimum no-slip turn radius R_min(v) = max(heroRadius, v^2 / (mu * g))
+    //    and rotate along that circle at omega = v / R_min(v)!
+    final omegaRadPerSec = turnRateRadPerSecForSpeed(speed);
+    final maxTurnRad = omegaRadPerSec * dt;
 
     final double appliedTurnRad;
     final double nextAngle;
     if (absDiff <= _alignedAngleEpsilonRad) {
       appliedTurnRad = 0.0;
       nextAngle = wishAngle;
+    } else if (maxTurnRad <= 1e-9) {
+      appliedTurnRad = 0.0;
+      nextAngle = velAngle;
     } else if (absDiff <= maxTurnRad) {
       appliedTurnRad = diff;
       nextAngle = wishAngle;
@@ -421,17 +429,23 @@ class HeroMovementController {
 
     var nextSpeed = speed;
 
-    // Ramp up to regular run speed if currently below it
+    // Newton's 2nd law propulsion (a = F / m) up to regular run speed
     if (nextSpeed < effectiveBaseRun) {
-      nextSpeed = math.min(
-        effectiveBaseRun,
-        nextSpeed + mv.baseAcceleration * dt,
-      );
+      nextSpeed = math.min(effectiveBaseRun, nextSpeed + linearAccel * dt);
+    }
+
+    // Gentle linear drag above regular run speed: slows excess speed smoothly
+    if (nextSpeed > effectiveBaseRun && mv.linearExcessDragPerSecond > 0.0) {
+      final excess = nextSpeed - effectiveBaseRun;
+      final dragLoss =
+          excess * (1.0 - math.exp(-mv.linearExcessDragPerSecond * dt));
+      nextSpeed = math.max(effectiveBaseRun, nextSpeed - dragLoss);
     }
 
     if (isActivelyTurning && !capToRunSpeed && !applyOffTrackFriction) {
-      // Track continuous same-direction turn arc to reward committed carves
-      // (W+A <-> W+D) and suppress rapid A/D jitter spamming!
+      // Track continuous same-direction turn arc:
+      // - Rapid W + A/D spam reverses turnSign every few degrees -> tiny commitFactor
+      // - Committed 45° turn or continuous circle hits >= 45° -> 1.0 (100% MAX acceleration!)
       final turnSign = appliedTurnRad >= 0.0 ? 1 : -1;
       if (turnSign != _lastTurnSign) {
         _continuousTurnDegrees = 0.0;
@@ -440,48 +454,32 @@ class HeroMovementController {
       final prevArcDeg = _continuousTurnDegrees;
       _continuousTurnDegrees += turnedDeg;
 
-      // Evaluate midpoint of this frame's turn slice on the commitment ramp [0..1]
       final double commitFactor;
       if (mv.turnCommitFullDegrees <= 1e-4 ||
           mv.turnCommitRampExponent <= 1e-4) {
         commitFactor = 1.0;
       } else {
         final midArcDeg = prevArcDeg + turnedDeg * 0.5;
-        final progress =
-            (midArcDeg / mv.turnCommitFullDegrees).clamp(0.0, 1.0);
-        commitFactor =
-            math.pow(progress, mv.turnCommitRampExponent).toDouble();
+        final progress = (midArcDeg / mv.turnCommitFullDegrees).clamp(0.0, 1.0);
+        commitFactor = math.pow(progress, mv.turnCommitRampExponent).toDouble();
       }
 
-      // Direction vector is actively rotating -> accelerate continuously by X%!
-      // Higher speed => lower X% (diminishing returns).
-      final effectiveBoostPct = _turnBoostPercentForSpeed(
-        nextSpeed,
-        baseRunSpeed: baseRun,
-      );
-      if (effectiveBoostPct > 0.0 && commitFactor > 0.0) {
-        final boostFrac =
-            (effectiveBoostPct / 100.0) * (turnedDeg / 45.0) * commitFactor;
-        final boostReference = mv.boostFromBaseSpeed ? baseRun : nextSpeed;
+      // Fraction of this frame actively spent curving on the R_min circle
+      final turnFraction = maxTurnRad > 1e-9
+          ? (appliedTurnRad.abs() / maxTurnRad).clamp(0.0, 1.0)
+          : 0.0;
+      final cheatAccel = maxCircleCheatAccelerationPxPerSec2 * commitFactor;
+      if (cheatAccel > 0.0 && turnFraction > 0.0) {
         nextSpeed = math.min(
           maxAllowedSpeed,
-          nextSpeed + boostReference * boostFrac,
+          nextSpeed + cheatAccel * (dt * turnFraction),
         );
       }
-      state = effectiveBoostPct > 0.0
-          ? MovementState.boosting
-          : MovementState.moving;
+      state = cheatAccel > 0.0 ? MovementState.boosting : MovementState.moving;
     } else {
-      // Moving straight without rotation (or capped): reset committed turn arc
-      // and decay excess speed above runSpeed over time!
+      // Moving straight (no rotation): reset continuous turn arc!
       _continuousTurnDegrees = 0.0;
       _lastTurnSign = 0;
-      if (nextSpeed > effectiveBaseRun) {
-        nextSpeed = math.max(
-          effectiveBaseRun,
-          nextSpeed - mv.straightExcessDecayPerSecond * dt,
-        );
-      }
       state = MovementState.moving;
     }
 

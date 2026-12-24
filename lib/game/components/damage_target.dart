@@ -8,6 +8,12 @@ abstract class CombatTarget extends PositionComponent {
 
   bool get isTargetAlive;
 
+  /// Maximum HP of this target (used by % max-HP abilities like Fire Chakram).
+  double get maxHp => 0.0;
+
+  /// True while this target is currently ensnared by Fire Ensnare (3rd F1 ability).
+  bool get isFireChained => false;
+
   bool hasBeenHitBySwing(int swingId) => _hitSwingIds.contains(swingId);
 
   void markHitBySwing(int swingId) {

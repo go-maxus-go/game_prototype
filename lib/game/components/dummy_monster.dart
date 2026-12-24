@@ -25,6 +25,7 @@ class DummyMonster extends CombatTarget {
   double _hp;
   double _regenDelaySeconds;
 
+  @override
   double get maxHp => _maxHp;
   double get hp => _hp;
   double get regenDelaySeconds => _regenDelaySeconds;
@@ -45,6 +46,7 @@ class DummyMonster extends CombatTarget {
   String _cachedLabelText = '';
   TextPainter? _cachedLabelPainter;
 
+  @override
   bool get isFireChained => _fireChainTimer > 0.0;
   bool get isDisoriented => _disorientTimer > 0.0;
   double get effectiveDamageTakenMultiplier =>

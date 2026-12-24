@@ -87,6 +87,7 @@ class EnemyMonster extends CombatTarget {
 
   Vector2 _knockbackVelocity = Vector2.zero();
 
+  @override
   bool get isFireChained => _fireChainTimer > 0.0;
   double get fireChainRemaining => _fireChainTimer;
   bool get isDisoriented => _disorientTimer > 0.0;
@@ -96,6 +97,7 @@ class EnemyMonster extends CombatTarget {
   double get effectiveAttackSpeedMultiplier =>
       _fireChainTimer > 0.0 ? _fireChainAttackSpeedMult : 1.0;
   double get hp => _hp;
+  @override
   double get maxHp => _maxHp;
 
   // Cached Paints — avoid allocating ui.Paint/ColorFilter every frame for every monster

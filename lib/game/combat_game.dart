@@ -52,6 +52,7 @@ class HudSnapshot {
     required this.peakSpeedPxPerSec,
     required this.speedRunMultiplier,
     required this.currentTurnRateDegPerSec,
+    required this.currentMinTurnRadiusPx,
     required this.isOnRaceTrack,
     required this.raceTrackLayout,
     required this.cameraZoom,
@@ -119,6 +120,7 @@ class HudSnapshot {
   final double peakSpeedPxPerSec;
   final double speedRunMultiplier;
   final double currentTurnRateDegPerSec;
+  final double currentMinTurnRadiusPx;
   final bool isOnRaceTrack;
   final RaceTrackLayout raceTrackLayout;
   final double cameraZoom;
@@ -712,12 +714,10 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         4.2,
       );
     } else {
-      // Battle Room: 3x camera size!
-      final camW = size.x > 200 ? size.x : 1200.0;
-      final camH = size.y > 200 ? size.y : 720.0;
-      final mult = _config.battleRoom.cameraSizeMultiplier;
-      final w = math.max(2200.0, camW * mult);
-      final h = math.max(1450.0, camH * mult);
+      // Battle Room: sized by cameraSizeMultiplier (default 2.0x camera size)
+      final battleSize = computeBattleArenaSize(size);
+      final w = battleSize.x;
+      final h = battleSize.y;
 
       final obstacles = <ArenaObstacle>[
         for (final fx in [0.22, 0.50, 0.78])
@@ -805,10 +805,42 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     _syncCameraAndVisibleRect();
   }
 
-  void _spawnBattleMonster() {
+  /// Computes the Battle Pit arena dimensions for a given camera viewport size.
+  Vector2 computeBattleArenaSize(Vector2 viewportSize) {
+    final camW = viewportSize.x > 200 ? viewportSize.x : 1200.0;
+    final camH = viewportSize.y > 200 ? viewportSize.y : 720.0;
+    final mult = _config.battleRoom.cameraSizeMultiplier;
+    return Vector2(math.max(1200.0, camW * mult), math.max(800.0, camH * mult));
+  }
+
+  RoomArena? get activeArena => _arena;
+  void setBattleArenaForTest(RoomArena arena) {
+    _arena = arena;
+    currentRoom = RoomType.battle;
+  }
+
+  List<EnemyMonster> get activeMonsters => _monsters;
+
+  /// Spawns the current wave count of Battle Pit monsters based on elapsed time
+  /// (e.g. 1 monster during 0-2 min, 2 monsters at 2+ min, +1 every 2 min).
+  int spawnBattleWave({double? elapsedSecondsOverride}) {
+    final elapsed = elapsedSecondsOverride ?? _battleElapsed;
+    final count = _config.battleRoom.monstersPerSpawnAt(elapsed);
+    var spawned = 0;
+    for (var i = 0; i < count; i++) {
+      if (_spawnBattleMonster()) {
+        spawned += 1;
+      } else {
+        break;
+      }
+    }
+    return spawned;
+  }
+
+  bool _spawnBattleMonster() {
     final arena = _arena;
-    if (arena == null) return;
-    if (_monsters.length >= _config.battleRoom.maxActiveMonsters) return;
+    if (arena == null) return false;
+    if (_monsters.length >= _config.battleRoom.maxActiveMonsters) return false;
 
     final bCfg = _config.battleRoom;
     final tier = _battleSpawnCount;
@@ -864,6 +896,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
 
     _monsters.add(monster);
     world.add(monster);
+    return true;
   }
 
   /// Rolls against `battleRoom.healthPackDropChance` (default 20%) and spawns a
@@ -1041,19 +1074,19 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       }
       if (phys == PhysicalKeyboardKey.keyU || log == LogicalKeyboardKey.keyU) {
         _isHoldingU = true;
-        useAbilitySlot(AbilitySlot.fireShield, holdU: true);
+        useAbilitySlot(AbilitySlot.fireChakram, holdU: true);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyI || log == LogicalKeyboardKey.keyI) {
-        useAbilitySlot(AbilitySlot.fireChakram);
+        useAbilitySlot(AbilitySlot.fireSpirit);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyO || log == LogicalKeyboardKey.keyO) {
-        useAbilitySlot(AbilitySlot.fireChain);
+        useAbilitySlot(AbilitySlot.fireEnsnare);
         return KeyEventResult.handled;
       }
       if (phys == PhysicalKeyboardKey.keyP || log == LogicalKeyboardKey.keyP) {
-        useAbilitySlot(AbilitySlot.fireSpirit);
+        useAbilitySlot(AbilitySlot.fireShield);
         return KeyEventResult.handled;
       }
     }
@@ -1150,24 +1183,24 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     if (!isReady) return false;
     if (hero.activeAbilitySet == AbilitySetType.fire) {
       switch (slot) {
-        case AbilitySlot.fireShield:
-          return useFireShield();
         case AbilitySlot.fireChakram:
           return useFireChakram();
-        case AbilitySlot.fireChain:
-          return useFireChain();
         case AbilitySlot.fireSpirit:
           return useFireSpirit();
+        case AbilitySlot.fireEnsnare:
+          return useFireChain();
+        case AbilitySlot.fireShield:
+          return useFireShield();
       }
     } else {
       switch (slot) {
-        case AbilitySlot.fireShield:
-          return useUltraSonicDash(holdU: holdU);
         case AbilitySlot.fireChakram:
-          return useUltraSonicClap();
-        case AbilitySlot.fireChain:
-          return useKineticArmor();
+          return useUltraSonicDash(holdU: holdU);
         case AbilitySlot.fireSpirit:
+          return useUltraSonicClap();
+        case AbilitySlot.fireEnsnare:
+          return useKineticArmor();
+        case AbilitySlot.fireShield:
           return useOvercharge();
       }
     }
@@ -1192,8 +1225,8 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     return null;
   }
 
-  /// Ability U: Fire Shield — 20 energy, 30 DPS in sword radius, absorbs 300 dmg for 20s.
-  /// Pressing U again refreshes duration & restores the 300 barrier for 20 energy.
+  /// Ability P (F1): Fire Shield — 20 energy, 30 DPS in sword radius, absorbs 300 dmg for 20s.
+  /// Pressing P again refreshes duration & restores the 300 barrier for 20 energy.
   bool useFireShield() {
     if (!isReady) return false;
     final cost = _config.abilities.fireShield.energyCost;
@@ -1206,21 +1239,28 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
     return true;
   }
 
-  /// Ability I: Fire Chakram — 10 energy on throw (0 energy on stop/return).
+  /// Ability U (F1): Fire Chakram — 10 energy on throw (0 energy on stop/return).
   /// - If a chakram is flying outbound: stops in place for 5s (0 energy).
   /// - If a chakram is hovering: flies back to player immediately (0 energy).
-  /// - Otherwise (none active, or existing chakram(s) are returning): throws a new chakram!
+  /// - If a chakram is returning: blocked (cannot throw again until it returns!).
+  /// - Otherwise (no active chakram): throws a new chakram dealing 5% max HP/s
+  ///   (or 10% max HP/s to enemies caught by Fire Ensnare).
   bool useFireChakram() {
     if (!isReady) return false;
-    final controllable = _controllableChakram;
-    if (controllable != null) {
-      if (controllable.phase == ChakramPhase.outbound) {
-        controllable.stopAndHover();
-      } else if (controllable.phase == ChakramPhase.hovering) {
-        controllable.startReturn();
+    if (_chakrams.isNotEmpty) {
+      final active = _chakrams.first;
+      if (active.phase == ChakramPhase.outbound) {
+        active.stopAndHover();
+        _pushHud(force: true);
+        return true;
       }
-      _pushHud(force: true);
-      return true;
+      if (active.phase == ChakramPhase.hovering) {
+        active.startReturn();
+        _pushHud(force: true);
+        return true;
+      }
+      // Still returning to the hero — cannot fire again until it is back!
+      return false;
     }
 
     final cfg = _config.abilities.fireChakram;
@@ -1235,7 +1275,9 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       speed: _config.hero.runSpeed * cfg.speedRunMultiplier,
       radius: _config.hero.hitboxRadius * cfg.radiusHeroMultiplier,
       maxDistance: _currentScreenLength * cfg.maxDistanceScreenFraction,
-      damagePerSecond: cfg.damagePerSecond,
+      damageMaxHpPercentPerSecond: cfg.damageMaxHpPercentPerSecond,
+      ensnaredDamageMaxHpPercentPerSecond:
+          cfg.ensnaredDamageMaxHpPercentPerSecond,
       hoverDurationSeconds: cfg.hoverDurationSeconds,
       sprites: sprites,
       heroPosGetter: () => hero.position,
@@ -1584,7 +1626,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       _battleElapsed += safeDt;
       _spawnTimer -= safeDt;
       if (_spawnTimer <= 0) {
-        _spawnBattleMonster();
+        spawnBattleWave();
         _spawnTimer = _config.battleRoom.spawnIntervalSeconds;
       }
     }
@@ -1641,6 +1683,9 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       hero.currentMoveSpeed.round(),
       movement.peakSpeed.round(),
       movement.currentTurnRateDegreesPerSecond.round(),
+      movement.currentMinTurnRadiusPx.isFinite
+          ? movement.currentMinTurnRadiusPx.round()
+          : -1,
       _raceTrack == null || _raceTrack!.isOnTrack(hero.position),
       _config.raceTrack.layout,
       (_cameraZoom * 100).round(),
@@ -1702,7 +1747,8 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
         currentSpeedPxPerSec: 0,
         peakSpeedPxPerSec: 0,
         speedRunMultiplier: 0,
-        currentTurnRateDegPerSec: _config.movement.baseTurnRateDegreesPerSecond,
+        currentTurnRateDegPerSec: 0,
+        currentMinTurnRadiusPx: _config.hero.hitboxRadius,
         isOnRaceTrack: true,
         raceTrackLayout: _config.raceTrack.layout,
         cameraZoom: _cameraZoom,
@@ -1779,6 +1825,7 @@ class CombatPrototypeGame extends FlameGame with KeyboardEvents {
       speedRunMultiplier:
           hero.currentMoveSpeed / math.max(1.0, _config.hero.runSpeed),
       currentTurnRateDegPerSec: movement.currentTurnRateDegreesPerSecond,
+      currentMinTurnRadiusPx: movement.currentMinTurnRadiusPx,
       isOnRaceTrack:
           _raceTrack == null || _raceTrack!.isOnTrack(hero.position),
       raceTrackLayout: _config.raceTrack.layout,

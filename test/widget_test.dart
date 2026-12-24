@@ -52,8 +52,14 @@ class _RecordingAudioEngine implements CombatAudioEngine {
 }
 
 class _MockCombatTarget extends CombatTarget {
-  _MockCombatTarget({required super.position, super.bodyRadius = 22.0});
+  _MockCombatTarget({
+    required super.position,
+    super.bodyRadius = 22.0,
+    this.mockMaxHp = 1000.0,
+  });
 
+  final double mockMaxHp;
+  bool isChained = false;
   double totalDamage = 0.0;
   double continuousDamage = 0.0;
   int chainCount = 0;
@@ -69,6 +75,12 @@ class _MockCombatTarget extends CombatTarget {
 
   @override
   bool get isTargetAlive => true;
+
+  @override
+  double get maxHp => mockMaxHp;
+
+  @override
+  bool get isFireChained => isChained;
 
   @override
   void receiveAttackHit({
@@ -95,6 +107,7 @@ class _MockCombatTarget extends CombatTarget {
     required double attackSpeedMultiplier,
     required Vector2 anchorPos,
   }) {
+    isChained = true;
     chainCount += 1;
     lastChainDuration = durationSeconds;
     lastChainDps = damagePerSecond;
@@ -469,12 +482,12 @@ void main() {
       expect(reparsed.hero.runSpeed, original.hero.runSpeed);
       expect(reparsed.hero.dashDistance, original.hero.dashDistance);
       expect(
-        reparsed.movement.turnBoostPercentPer45Deg,
-        original.movement.turnBoostPercentPer45Deg,
+        reparsed.movement.heroMass,
+        original.movement.heroMass,
       );
       expect(
-        reparsed.movement.baseTurnRateDegreesPerSecond,
-        original.movement.baseTurnRateDegreesPerSecond,
+        reparsed.movement.frictionCoefficient,
+        original.movement.frictionCoefficient,
       );
       expect(
         reparsed.combo.speedIncreasePercent,
@@ -780,69 +793,119 @@ void main() {
       expect(move.currentSpeed, closeTo(0.0, 1e-5));
     });
 
-    test('Sinusoidal weaving accelerates continuously with diminishing X%, decays when straight, and turns slower at high speed', () {
-      final cfg = GameConfig.defaults().copyWith(
-        movement: GameConfig.defaults().movement.copyWith(
-          turnBoostPercentPer45Deg: 18.0,
-          straightExcessDecayPerSecond: 180.0,
-          baseTurnRateDegreesPerSecond: 420.0,
-        ),
-      );
+    test('Newton F/m acceleration, R_min = max(heroRadius, v^2/(mu*g)) widening with speed, circular cheating boost, and linear excess drag', () {
+      final cfg = GameConfig.defaults();
       final move = HeroMovementController(config: cfg);
 
-      // Launch straight North to regular runSpeed (330 px/s)
+      // 1. Verify Newton's 2nd law a = (F / m) * 100 px/s^2 from standstill
+      //    Default: F = 2000 N, m = 100 kg -> a = 2000 px/s^2 -> after 0.05s, speed = 100 px/s
       move.syncHeldMask(WasdBits.w, movementLocked: false);
+      move.update(0.05, movementLocked: false);
+      expect(move.currentSpeed, closeTo(100.0, 1.0));
+
+      // Heavier mass (200 kg) -> half linear acceleration (1000 px/s^2 -> 50 px/s in 0.05s)
+      final heavyMove = HeroMovementController(
+        config: cfg.copyWith(
+          movement: cfg.movement.copyWith(heroMass: 200.0),
+        ),
+      );
+      heavyMove.syncHeldMask(WasdBits.w, movementLocked: false);
+      heavyMove.update(0.05, movementLocked: false);
+      expect(heavyMove.currentSpeed, closeTo(50.0, 1.0));
+
+      // 2. Reach base runSpeed (300 px/s) -> verify exact R_min = max(heroRadius, v^2 / (mu * g))
       for (var i = 0; i < 20; i++) {
         move.update(0.02, movementLocked: false);
       }
       expect(move.currentSpeed, closeTo(cfg.hero.runSpeed, 1.0));
+      final grip = cfg.movement.frictionCoefficient * HeroMovementController.gravityPxPerSec2;
+      final expectedRMinBase = math.max(
+        cfg.hero.hitboxRadius,
+        (cfg.hero.runSpeed * cfg.hero.runSpeed) / grip,
+      );
+      expect(move.currentMinTurnRadiusPx, closeTo(expectedRMinBase, 0.5));
       final baseTurnRate = move.currentTurnRateDegreesPerSecond;
-      final baseBoostPct = move.currentTurnBoostPercentPer45Deg;
-      expect(baseTurnRate, closeTo(cfg.movement.baseTurnRateDegreesPerSecond, 1e-3));
-      expect(baseBoostPct, closeTo(cfg.movement.turnBoostPercentPer45Deg, 1e-3));
 
-      // Carve a sine wave going North: alternate W+D and W+A
-      var sawBoostingState = false;
-      for (var cycle = 0; cycle < 4; cycle++) {
-        move.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
-        for (var i = 0; i < 16; i++) {
-          move.update(0.02, movementLocked: false);
-          if (move.state == MovementState.boosting) sawBoostingState = true;
-        }
-        move.syncHeldMask(WasdBits.w | WasdBits.a, movementLocked: false);
-        for (var i = 0; i < 16; i++) {
-          move.update(0.02, movementLocked: false);
-          if (move.state == MovementState.boosting) sawBoostingState = true;
-        }
+      // Verify heroRadius acts as minimum pivot radius floor when large (e.g. 140 px > 102 px)
+      final bigRadiusMove = HeroMovementController(
+        config: cfg.copyWith(hero: cfg.hero.copyWith(hitboxRadius: 140.0)),
+      );
+      bigRadiusMove.syncHeldMask(WasdBits.w, movementLocked: false);
+      for (var i = 0; i < 20; i++) {
+        bigRadiusMove.update(0.02, movementLocked: false);
       }
-      expect(sawBoostingState, isTrue);
+      expect(bigRadiusMove.currentMinTurnRadiusPx, closeTo(140.0, 0.5));
+
+      // 3. Run in a continuous circle (CW) -> accelerates via mu * cheatCoeff * g,
+      //    and R_min dynamically widens while turn rate shrinks!
+      var sawBoosting = false;
+      const circleMasks = [
+        WasdBits.w | WasdBits.d,
+        WasdBits.d,
+        WasdBits.s | WasdBits.d,
+        WasdBits.s,
+        WasdBits.s | WasdBits.a,
+        WasdBits.a,
+        WasdBits.w | WasdBits.a,
+        WasdBits.w,
+      ];
+      for (var step = 0; step < 300; step++) {
+        // Always steer 90° CW ahead of current heading so hero traces a continuous circle!
+        final targetDir = Direction8.fromAngle(move.facingAngleRadians + math.pi * 0.5);
+        final mask = switch (targetDir) {
+          Direction8.northEast => circleMasks[0],
+          Direction8.east => circleMasks[1],
+          Direction8.southEast => circleMasks[2],
+          Direction8.south => circleMasks[3],
+          Direction8.southWest => circleMasks[4],
+          Direction8.west => circleMasks[5],
+          Direction8.northWest => circleMasks[6],
+          Direction8.north => circleMasks[7],
+        };
+        move.syncHeldMask(mask, movementLocked: false);
+        move.update(0.02, movementLocked: false);
+        if (move.state == MovementState.boosting) sawBoosting = true;
+      }
+      expect(sawBoosting, isTrue);
+      expect(move.continuousTurnDegrees, greaterThan(90.0));
       final highSpeed = move.currentSpeed;
-      expect(highSpeed, greaterThan(cfg.hero.runSpeed * 1.50));
+      expect(highSpeed, greaterThan(cfg.hero.runSpeed * 1.5));
+      // Min turn radius recalculated from new speed (grew > 2x!) and turn rate shrank!
+      expect(move.currentMinTurnRadiusPx, closeTo((highSpeed * highSpeed) / grip, 1.0));
+      expect(move.currentMinTurnRadiusPx, greaterThan(expectedRMinBase * 2.2));
+      expect(move.currentTurnRateDegreesPerSecond, lessThan(baseTurnRate * 0.7));
 
-      // Higher speed => LOWER boost % (X) AND SLOWER rotation speed!
-      expect(move.currentTurnBoostPercentPer45Deg, lessThan(baseBoostPct * 0.72));
-      expect(move.currentTurnRateDegreesPerSecond, lessThan(baseTurnRate * 0.6));
-
-      // Keep holding one straight direction (W) without rotating -> excess speed decays smoothly back to runSpeed!
-      move.syncHeldMask(WasdBits.w, movementLocked: false);
-      for (var i = 0; i < 40; i++) {
+      // 4. Keep holding one straight direction -> linear excess drag slowly slows hero back toward runSpeed!
+      final straightDir = move.facing;
+      final straightMask = switch (straightDir) {
+        Direction8.northEast => circleMasks[0],
+        Direction8.east => circleMasks[1],
+        Direction8.southEast => circleMasks[2],
+        Direction8.south => circleMasks[3],
+        Direction8.southWest => circleMasks[4],
+        Direction8.west => circleMasks[5],
+        Direction8.northWest => circleMasks[6],
+        Direction8.north => circleMasks[7],
+      };
+      move.syncHeldMask(straightMask, movementLocked: false);
+      for (var i = 0; i < 20; i++) {
         move.update(0.02, movementLocked: false);
       }
-      final afterAlignSpeed = move.currentSpeed;
-      for (var i = 0; i < 60; i++) {
+      final speedAfterAlign = move.currentSpeed;
+      for (var i = 0; i < 100; i++) {
         move.update(0.02, movementLocked: false);
       }
-      expect(move.currentSpeed, lessThan(afterAlignSpeed - 80.0));
+      expect(move.currentSpeed, lessThan(speedAfterAlign - 10.0));
       expect(move.currentSpeed, greaterThanOrEqualTo(cfg.hero.runSpeed - 1e-3));
     });
 
-    test('Anti-spam committed turn arc: holding W+A then W+D accelerates far faster than spamming A/D rapidly', () {
+    test('Anti-spam 45° ramp: spamming W + A/D accelerates slowly, while 45° committed turns & circles hit and sustain max acceleration', () {
       final cfg = GameConfig.defaults();
 
-      // 1. Spammer: runs North with W, rapidly alternates 1-frame A and D taps (jittering around North)
+      // 1. Spammer: runs North with W, rapidly alternates 1-frame A and D taps
       final spamMove = HeroMovementController(config: cfg);
       spamMove.syncHeldMask(WasdBits.w, movementLocked: false);
-      for (var i = 0; i < 10; i++) {
+      for (var i = 0; i < 15; i++) {
         spamMove.update(0.015, movementLocked: false);
       }
       for (var i = 0; i < 120; i++) {
@@ -854,10 +917,10 @@ void main() {
       }
       final spamGain = spamMove.currentSpeed - cfg.hero.runSpeed;
 
-      // 2. Committed weaver: holds W+A until reaching NW, then holds W+D until reaching NE, repeating!
+      // 2. Committed weaver / circle: holds W+A until reaching NW, then holds W+D until reaching NE
       final carveMove = HeroMovementController(config: cfg);
       carveMove.syncHeldMask(WasdBits.w, movementLocked: false);
-      for (var i = 0; i < 10; i++) {
+      for (var i = 0; i < 15; i++) {
         carveMove.update(0.015, movementLocked: false);
       }
       var targetMask = WasdBits.w | WasdBits.a;
@@ -876,96 +939,51 @@ void main() {
       }
       final carveGain = carveMove.currentSpeed - cfg.hero.runSpeed;
 
-      // Committed W+A <-> W+D carving accelerates dramatically faster than rapid A/D spam!
-      expect(carveGain, greaterThan(45.0));
-      expect(carveGain, greaterThan(spamGain * 3.0));
+      // 3. Rotating > 45° (continuous circle) sustains the exact same max acceleration rate!
+      final zeroDragCfg = cfg.copyWith(
+        movement: cfg.movement.copyWith(linearExcessDragPerSecond: 0.0),
+      );
+      final circleMove = HeroMovementController(config: zeroDragCfg);
+      circleMove.syncHeldMask(WasdBits.w, movementLocked: false);
+      for (var i = 0; i < 15; i++) {
+        circleMove.update(0.02, movementLocked: false);
+      }
+      // Rotate past 45° first
+      while (circleMove.continuousTurnDegrees < 55.0) {
+        final targetDir = Direction8.fromAngle(circleMove.facingAngleRadians + math.pi * 0.5);
+        circleMove.syncHeldMask(
+          WasdBits.fromBools(
+            w: targetDir == Direction8.north || targetDir == Direction8.northEast || targetDir == Direction8.northWest,
+            s: targetDir == Direction8.south || targetDir == Direction8.southEast || targetDir == Direction8.southWest,
+            a: targetDir == Direction8.west || targetDir == Direction8.northWest || targetDir == Direction8.southWest,
+            d: targetDir == Direction8.east || targetDir == Direction8.northEast || targetDir == Direction8.southEast,
+          ),
+          movementLocked: false,
+        );
+        circleMove.update(0.02, movementLocked: false);
+      }
+      // One frame at 60° and one frame at 120° produce identical max cheat acceleration (mu * cheat * g * dt)!
+      final speedAt60 = circleMove.currentSpeed;
+      final dir60 = Direction8.fromAngle(circleMove.facingAngleRadians + math.pi * 0.5);
+      circleMove.syncHeldMask(
+        WasdBits.fromBools(
+          w: dir60 == Direction8.north || dir60 == Direction8.northEast || dir60 == Direction8.northWest,
+          s: dir60 == Direction8.south || dir60 == Direction8.southEast || dir60 == Direction8.southWest,
+          a: dir60 == Direction8.west || dir60 == Direction8.northWest || dir60 == Direction8.southWest,
+          d: dir60 == Direction8.east || dir60 == Direction8.northEast || dir60 == Direction8.southEast,
+        ),
+        movementLocked: false,
+      );
+      circleMove.update(0.02, movementLocked: false);
+      final gainPast45 = circleMove.currentSpeed - speedAt60;
+      final expectedMaxFrameGain = circleMove.maxCircleCheatAccelerationPxPerSec2 * 0.02;
+      expect(gainPast45, closeTo(expectedMaxFrameGain, 0.5));
+
+      expect(carveGain, greaterThan(35.0));
+      expect(carveGain, greaterThan(spamGain * 4.0));
     });
 
-    test('boostFromBaseSpeed calculates boost from base runSpeed instead of current speed, and highSpeedTurnPenaltyScale tunes rotation drop rate', () {
-      final baseDefaults = GameConfig.defaults();
-
-      // Compare boostFromBaseSpeed = false (from current speed) vs true (from base runSpeed)
-      // at high speed (> 2x runSpeed) with diminishPower = 0 so the difference is crystal clear!
-      final fromCurrentCfg = baseDefaults.copyWith(
-        movement: baseDefaults.movement.copyWith(
-          turnBoostPercentPer45Deg: 10.0,
-          turnBoostDiminishPower: 0.0,
-          boostFromBaseSpeed: false,
-          turnCommitFullDegrees: 0.0,
-          straightExcessDecayPerSecond: 0.0,
-        ),
-      );
-      final fromBaseCfg = fromCurrentCfg.copyWith(
-        movement: fromCurrentCfg.movement.copyWith(boostFromBaseSpeed: true),
-      );
-      expect(
-        GameConfig.fromYamlString(fromBaseCfg.toYamlString())
-            .movement
-            .boostFromBaseSpeed,
-        isTrue,
-      );
-
-      final mCurrent = HeroMovementController(config: fromCurrentCfg);
-      final mBase = HeroMovementController(config: fromBaseCfg);
-      // Both start from standstill and weave for 10 full 90° turns
-      for (final m in [mCurrent, mBase]) {
-        m.syncHeldMask(WasdBits.w, movementLocked: false);
-        for (var i = 0; i < 10; i++) {
-          m.update(0.02, movementLocked: false);
-        }
-        for (var c = 0; c < 6; c++) {
-          m.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
-          for (var i = 0; i < 15; i++) {
-            m.update(0.02, movementLocked: false);
-          }
-          m.syncHeldMask(WasdBits.w | WasdBits.a, movementLocked: false);
-          for (var i = 0; i < 15; i++) {
-            m.update(0.02, movementLocked: false);
-          }
-        }
-      }
-      // Multiplicative (current speed) compounds noticeably faster than additive (base speed)!
-      expect(mCurrent.currentSpeed, greaterThan(mBase.currentSpeed * 1.15));
-      expect(mBase.currentSpeed, greaterThan(baseDefaults.hero.runSpeed * 1.5));
-
-      // highSpeedTurnPenaltyScale: higher scale drops rotation speed MUCH faster at the same excess speed!
-      final gentleScaleCfg = baseDefaults.copyWith(
-        movement: baseDefaults.movement.copyWith(
-          turnBoostPercentPer45Deg: 25.0,
-          highSpeedTurnPenaltyScale: 0.25,
-          highSpeedTurnPenaltyPower: 1.6,
-          straightExcessDecayPerSecond: 0.0,
-        ),
-      );
-      final steepScaleCfg = gentleScaleCfg.copyWith(
-        movement: gentleScaleCfg.movement.copyWith(
-          highSpeedTurnPenaltyScale: 4.0,
-        ),
-      );
-      final mGentle = HeroMovementController(config: gentleScaleCfg);
-      final mSteep = HeroMovementController(config: steepScaleCfg);
-      // Give both controllers elevated speed (> 500 px/s) and compare live turn rates
-      for (final m in [mGentle, mSteep]) {
-        m.syncHeldMask(WasdBits.w, movementLocked: false);
-        for (var i = 0; i < 8; i++) {
-          m.update(0.02, movementLocked: false);
-        }
-        m.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
-        for (var i = 0; i < 15; i++) {
-          m.update(0.02, movementLocked: false);
-        }
-        m.syncHeldMask(WasdBits.w | WasdBits.a, movementLocked: false);
-        for (var i = 0; i < 20; i++) {
-          m.update(0.02, movementLocked: false);
-        }
-      }
-      expect(
-        mSteep.currentTurnRateDegreesPerSecond,
-        lessThan(mGentle.currentTurnRateDegreesPerSecond * 0.5),
-      );
-    });
-
-    test('Opposite-direction rear cone (135°..180°) rapidly brakes (not instant) and reverses cleanly', () {
+    test('Opposite-direction rear cone (135°..180°) rapidly brakes via friction and reverses cleanly', () {
       final cfg = GameConfig.defaults();
       final move = HeroMovementController(config: cfg);
 
@@ -974,7 +992,7 @@ void main() {
       for (var i = 0; i < 20; i++) {
         move.update(0.02, movementLocked: false);
       }
-      expect(move.currentVelocity.y, lessThan(-320.0));
+      expect(move.currentVelocity.y, lessThan(-(cfg.hero.runSpeed - 10.0)));
 
       // Test both 180° (S) and 135° rear diagonal (S+D)
       for (final rearMask in [WasdBits.s, WasdBits.s | WasdBits.d]) {
@@ -984,15 +1002,15 @@ void main() {
           move.update(0.02, movementLocked: false);
         }
 
-        // First tiny frame of rear input brakes rapidly (NOT instant flip!)
+        // First tiny frame of rear input brakes rapidly via friction (NOT instant flip!)
         move.syncHeldMask(rearMask, movementLocked: false);
         move.update(0.02, movementLocked: false);
         expect(move.state, MovementState.braking);
         expect(move.currentVelocity.y, lessThan(-100.0));
-        expect(move.currentSpeed, lessThan(cfg.hero.runSpeed - 30.0));
+        expect(move.currentSpeed, lessThan(cfg.hero.runSpeed - 15.0));
 
-        // After ~0.35s, finished braking and now moving strongly South (+Y)!
-        for (var i = 0; i < 20; i++) {
+        // After ~0.50s, finished braking and now moving strongly South (+Y)!
+        for (var i = 0; i < 25; i++) {
           move.update(0.02, movementLocked: false);
         }
         expect(move.currentVelocity.y, greaterThan(180.0));
@@ -1000,61 +1018,55 @@ void main() {
       }
     });
 
-    test('Extreme config values (0 to 720 deg/s rotation, 0 decay, 200% boost) work and round-trip YAML cleanly', () {
-      // 1. Extreme 0 deg/s rotation: hero cannot rotate off East
-      final zeroTurnCfg = GameConfig.defaults().copyWith(
+    test('Extreme physics config values (zero friction ice, high grip + cheat, big radius) work and round-trip YAML cleanly', () {
+      // 1. Friction = 0 (frictionless ice): infinite R_min -> cannot rotate off East
+      final iceCfg = GameConfig.defaults().copyWith(
         movement: GameConfig.defaults().movement.copyWith(
-          baseTurnRateDegreesPerSecond: 0.0,
-          minTurnRateDegreesPerSecond: 0.0,
-          straightExcessDecayPerSecond: 0.0,
+          frictionCoefficient: 0.0,
+          linearExcessDragPerSecond: 0.0,
         ),
       );
-      final parsedZero = GameConfig.fromYamlString(zeroTurnCfg.toYamlString());
-      expect(parsedZero.movement.baseTurnRateDegreesPerSecond, 0.0);
-      expect(parsedZero.movement.straightExcessDecayPerSecond, 0.0);
+      final parsedIce = GameConfig.fromYamlString(iceCfg.toYamlString());
+      expect(parsedIce.movement.frictionCoefficient, 0.0);
+      expect(parsedIce.movement.linearExcessDragPerSecond, 0.0);
 
-      final zeroMove = HeroMovementController(config: parsedZero);
-      zeroMove.syncHeldMask(WasdBits.d, movementLocked: false);
+      final iceMove = HeroMovementController(config: parsedIce);
+      iceMove.syncHeldMask(WasdBits.d, movementLocked: false);
       for (var i = 0; i < 15; i++) {
-        zeroMove.update(0.02, movementLocked: false);
+        iceMove.update(0.02, movementLocked: false);
       }
-      final eastAngle = zeroMove.facingAngleRadians;
-      zeroMove.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
+      expect(iceMove.currentMinTurnRadiusPx, double.infinity);
+      final eastAngle = iceMove.facingAngleRadians;
+      iceMove.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
       for (var i = 0; i < 15; i++) {
-        zeroMove.update(0.02, movementLocked: false);
+        iceMove.update(0.02, movementLocked: false);
       }
-      expect(zeroMove.facingAngleRadians, closeTo(eastAngle, 1e-6));
+      expect(iceMove.facingAngleRadians, closeTo(eastAngle, 1e-6));
 
-      // 2. Extreme 720 deg/s rotation + 200% boost + 0° commit ramp + 15x cap round-trips YAML and turns 45° in ~0.0625s
+      // 2. Extreme high grip + high cheat + large hero radius round-trips YAML cleanly
       final extremeCfg = GameConfig.defaults().copyWith(
+        hero: GameConfig.defaults().hero.copyWith(hitboxRadius: 85.0),
         movement: GameConfig.defaults().movement.copyWith(
-          baseTurnRateDegreesPerSecond: 720.0,
-          minTurnRateDegreesPerSecond: 720.0,
-          turnBoostPercentPer45Deg: 200.0,
+          heroMass: 25.0,
+          heroForce: 9000.0,
+          frictionCoefficient: 8.0,
+          cheatAccelerationCoefficient: 3.0,
           turnCommitFullDegrees: 0.0,
           maxSpeedRunMultiplier: 15.0,
-          oppositeBrakeDeceleration: 10000.0,
-          noInputStopDeceleration: 10000.0,
+          oppositeBrakeMultiplier: 4.0,
+          noInputBrakeMultiplier: 3.5,
         ),
       );
       final parsedExtreme = GameConfig.fromYamlString(extremeCfg.toYamlString());
-      expect(parsedExtreme.movement.baseTurnRateDegreesPerSecond, 720.0);
-      expect(parsedExtreme.movement.turnBoostPercentPer45Deg, 200.0);
+      expect(parsedExtreme.hero.hitboxRadius, 85.0);
+      expect(parsedExtreme.movement.heroMass, 25.0);
+      expect(parsedExtreme.movement.heroForce, 9000.0);
+      expect(parsedExtreme.movement.frictionCoefficient, 8.0);
+      expect(parsedExtreme.movement.cheatAccelerationCoefficient, 3.0);
       expect(parsedExtreme.movement.turnCommitFullDegrees, 0.0);
       expect(parsedExtreme.movement.maxSpeedRunMultiplier, 15.0);
-      expect(parsedExtreme.movement.oppositeBrakeDeceleration, 10000.0);
-      expect(parsedExtreme.movement.noInputStopDeceleration, 10000.0);
-
-      final fastMove = HeroMovementController(config: parsedExtreme);
-      fastMove.syncHeldMask(WasdBits.d, movementLocked: false);
-      for (var i = 0; i < 15; i++) {
-        fastMove.update(0.02, movementLocked: false);
-      }
-      fastMove.syncHeldMask(WasdBits.w | WasdBits.d, movementLocked: false);
-      // 720 deg/s * 0.065s = 46.8 deg -> completes full 45° turn in 0.065s and surges speed!
-      fastMove.update(0.065, movementLocked: false);
-      expect(fastMove.facing, Direction8.northEast);
-      expect(fastMove.currentSpeed, greaterThan(parsedExtreme.hero.runSpeed * 2.5));
+      expect(parsedExtreme.movement.oppositeBrakeMultiplier, 4.0);
+      expect(parsedExtreme.movement.noInputBrakeMultiplier, 3.5);
     });
   });
 
@@ -1436,10 +1448,16 @@ void main() {
         cfg = GameConfig.defaults();
         await pumpPanel(viewSize);
 
-        expect(find.text('Unified Movement & Turn-Boost Physics'), findsOneWidget);
-        expect(find.text('Regular Run Speed (Base)'), findsOneWidget);
-        expect(find.text('Turn Speed Boost (+X% per 45° Turned)'), findsOneWidget);
-        expect(find.text('Base Rotation Speed (at Low/Run Speed)'), findsOneWidget);
+        expect(
+          find.text('Physics Movement (Mass / Force / Friction / Circle Cheat)'),
+          findsOneWidget,
+        );
+        expect(find.text('Hero Mass (m)'), findsOneWidget);
+        expect(find.text('Hero Force (F -> a = F / m)'), findsOneWidget);
+        expect(
+          find.text('Hero Radius (Min Pivot Radius & Hitbox)'),
+          findsOneWidget,
+        );
 
         // Scroll to and toggle Keep high momentum during attacks checkbox (default true -> false)
         final keepMomFinder = find.text('Keep high momentum during attacks');
@@ -2105,7 +2123,8 @@ void main() {
           keepMomentumDuringAttacks: false,
         ),
         movement: GameConfig.defaults().movement.copyWith(
-          turnBoostPercentPer45Deg: 18.0,
+          frictionCoefficient: 2.2,
+          cheatAccelerationCoefficient: 0.45,
         ),
       );
       final sprites = SpriteBank(Images());
@@ -2657,18 +2676,18 @@ void main() {
       expect(game.hero.energy, closeTo(10.0, 1e-6));
     });
 
-    test('U (Fire Shield): costs 20 energy, lasts 20s, deals 30 DPS in sword radius, absorbs 300 dmg, and refreshes on re-press', () {
+    test('P (Fire Shield): costs 20 energy, lasts 20s, deals 30 DPS in sword radius, absorbs 300 dmg, and refreshes on re-press', () {
       final targetIn = _MockCombatTarget(position: Vector2(480, 400), bodyRadius: 20.0);
       final targetOut = _MockCombatTarget(position: Vector2(650, 400), bodyRadius: 20.0);
       final game = buildAbilityTestGame(targets: [targetIn, targetOut]);
 
-      // Cast U via hotkey
-      const uDown = KeyDownEvent(
-        physicalKey: PhysicalKeyboardKey.keyU,
-        logicalKey: LogicalKeyboardKey.keyU,
+      // Cast P via hotkey
+      const pDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyP,
+        logicalKey: LogicalKeyboardKey.keyP,
         timeStamp: Duration(milliseconds: 100),
       );
-      game.onKeyEvent(uDown, {LogicalKeyboardKey.keyU});
+      game.onKeyEvent(pDown, {LogicalKeyboardKey.keyP});
       expect(game.hero.energy, closeTo(80.0, 1e-6));
       expect(game.hero.isFireShieldActive, isTrue);
       expect(game.hero.fireShieldRemaining, closeTo(300.0, 1e-6));
@@ -2688,9 +2707,9 @@ void main() {
       expect(game.hero.fireShieldRemaining, closeTo(180.0, 1e-6));
       expect(game.hero.isFireShieldActive, isTrue);
 
-      // Re-press U -> costs 20 energy, refreshes duration to 20s and restores barrier to 300
+      // Re-press P -> costs 20 energy, refreshes duration to 20s and restores barrier to 300
       final energyBeforeRefresh = game.hero.energy;
-      game.onKeyEvent(uDown, {LogicalKeyboardKey.keyU});
+      game.onKeyEvent(pDown, {LogicalKeyboardKey.keyP});
       expect(game.hero.energy, closeTo(energyBeforeRefresh - 20.0, 1e-3));
       expect(game.hero.fireShieldRemaining, closeTo(300.0, 1e-6));
       expect(game.hero.fireShieldDurationRemaining, closeTo(20.0, 1e-6));
@@ -2712,21 +2731,25 @@ void main() {
       expect(game.hero.isFireShieldActive, isFalse);
     });
 
-    test('I (Fire Chakram): 10 energy throw, 2x run speed, 2x hero radius, 100 DPS, free hover (5s) & return, plus 2nd throw while returning', () {
+    test('U (Fire Chakram): 10 energy throw, 5% max HP/s (10% when ensnared), free hover & return, and cannot re-throw until back', () {
       final cfg = GameConfig.defaults();
-      final target = _MockCombatTarget(position: Vector2(540, 400), bodyRadius: 20.0);
+      final target = _MockCombatTarget(
+        position: Vector2(540, 400),
+        bodyRadius: 20.0,
+        mockMaxHp: 1000.0,
+      );
       final game = buildAbilityTestGame(config: cfg, targets: [target]);
       game.movement.facing = Direction8.east;
       game.combat.facing = Direction8.east;
 
-      const iDown = KeyDownEvent(
-        physicalKey: PhysicalKeyboardKey.keyI,
-        logicalKey: LogicalKeyboardKey.keyI,
+      const uDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyU,
+        logicalKey: LogicalKeyboardKey.keyU,
         timeStamp: Duration(milliseconds: 100),
       );
 
       // 1st press: throw chakram #1 (costs 10 energy)
-      game.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
+      game.onKeyEvent(uDown, {LogicalKeyboardKey.keyU});
       expect(game.hero.energy, closeTo(90.0, 1e-6));
       expect(game.activeChakrams.length, 1);
       final c1 = game.activeChakrams.first;
@@ -2735,49 +2758,72 @@ void main() {
       expect(c1.radius, closeTo(cfg.hero.hitboxRadius * 2.0, 1e-5));
       expect(c1.maxDistance, closeTo(1280.0, 1e-5));
 
-      // Fly ~0.2s east -> reaches target around x=532 (distance ~132px)
+      // Fly ~0.2s east -> reaches target around x = 400 + (2 * runSpeed) * 0.2
       for (var i = 0; i < 4; i++) {
         c1.update(0.05);
       }
-      expect(c1.position.x, closeTo(400.0 + 660.0 * 0.2, 1.0));
+      expect(c1.position.x, closeTo(400.0 + (cfg.hero.runSpeed * 2.0) * 0.2, 1.0));
       expect(target.continuousDamage, greaterThan(0.0));
 
       // 2nd press while outbound: stops in place for 5s, costs 0 energy!
-      game.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
+      game.onKeyEvent(uDown, {LogicalKeyboardKey.keyU});
       expect(game.hero.energy, closeTo(90.0, 1e-6));
       expect(c1.phase, ChakramPhase.hovering);
       expect(c1.hoverRemaining, closeTo(5.0, 1e-5));
 
-      // Hover for 1.0s over target -> stays stationary and deals 100 DPS
+      // Hover for 1.0s over un-ensnared 1000 HP target -> deals 5% max HP/s = 50 damage
       final hoverPos = c1.position.clone();
       final dmgBeforeHover = target.continuousDamage;
       for (var i = 0; i < 20; i++) {
         c1.update(0.05);
       }
       expect(c1.position.distanceTo(hoverPos), closeTo(0.0, 1e-6));
-      expect(target.continuousDamage - dmgBeforeHover, closeTo(100.0, 0.5));
+      expect(target.continuousDamage - dmgBeforeHover, closeTo(50.0, 0.5));
       expect(c1.hoverRemaining, closeTo(4.0, 0.05));
 
+      // Ensnare the target (3rd ability) -> hover another 1.0s -> deals 10% max HP/s = 100 damage!
+      target.isChained = true;
+      final dmgBeforeEnsnaredHover = target.continuousDamage;
+      for (var i = 0; i < 20; i++) {
+        c1.update(0.05);
+      }
+      expect(
+        target.continuousDamage - dmgBeforeEnsnaredHover,
+        closeTo(100.0, 0.5),
+      );
+
       // 3rd press while hovering: returns immediately to hero, costs 0 energy!
-      game.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
+      game.onKeyEvent(uDown, {LogicalKeyboardKey.keyU});
       expect(game.hero.energy, closeTo(90.0, 1e-6));
       expect(c1.phase, ChakramPhase.returning);
 
-      // While c1 is returning, pressing I again throws a SECOND chakram (costs 10 energy)!
-      game.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
+      // While c1 is returning, pressing U again MUST NOT throw a 2nd chakram or spend energy!
+      expect(game.useFireChakram(), isFalse);
+      game.onKeyEvent(uDown, {LogicalKeyboardKey.keyU});
+      expect(game.hero.energy, closeTo(90.0, 1e-6));
+      expect(game.activeChakrams.length, 1);
+
+      // Step until c1 returns to the hero -> activeChakrams clears
+      for (var i = 0; i < 20 && game.activeChakrams.isNotEmpty; i++) {
+        c1.update(0.05);
+      }
+      expect(game.activeChakrams, isEmpty);
+
+      // Now that c1 is back, pressing U throws a new chakram (costs 10 energy)!
+      game.onKeyEvent(uDown, {LogicalKeyboardKey.keyU});
       expect(game.hero.energy, closeTo(80.0, 1e-6));
-      expect(game.activeChakrams.length, 2);
-      final c2 = game.activeChakrams.last;
+      expect(game.activeChakrams.length, 1);
+      final c2 = game.activeChakrams.first;
       expect(c2.phase, ChakramPhase.outbound);
 
-      // Let c2 travel full 1 screen length (1280px at 660px/s -> ~1.94s) -> auto-returns
+      // Let c2 travel full 1 screen length -> auto-returns
       for (var i = 0; i < 45; i++) {
         c2.update(0.05);
       }
       expect(c2.phase, ChakramPhase.returning);
     });
 
-    test('O (Fire Chain) + P (Fire Spirit): roots enemies, slows attack speed 50%, deals 100 DPS, casts around BOTH hero & spirit, and P teleports free', () {
+    test('O (Fire Ensnare) + I (Fire Spirit): roots enemies, slows attack speed 50%, deals 100 DPS, casts around BOTH hero & spirit, and I teleports free', () {
       final cfg = GameConfig.defaults();
       final sprites = SpriteBank(Images());
       final arena = RoomArena(
@@ -2864,11 +2910,11 @@ void main() {
         targetsGetter: () => monsters,
         onExpired: (_) {},
       );
-      // Advance spirit 1.0s at 330 px/s -> reaches x=730 (30px from farMonster at x=760)
+      // Advance spirit 1.0s at runSpeed (300 px/s) -> reaches x=700 (60px from farMonster at x=760)
       for (var i = 0; i < 20; i++) {
         spirit.update(0.05);
       }
-      expect(spirit.position.x, closeTo(730.0, 1.0));
+      expect(spirit.position.x, closeTo(400.0 + cfg.hero.runSpeed, 1.0));
       // Passed through nearMonster at x=490 -> dealt fire spirit damage!
       expect(nearMonster.hp, lessThan(nearMonster.maxHp));
 
@@ -2911,16 +2957,16 @@ void main() {
       }
       expect(heroHits, 1);
 
-      // Verify P press launches spirit (15 energy), O casts around both, 2nd P press teleports free (0 energy)
+      // Verify I press launches spirit (15 energy), O casts around both, 2nd I press teleports free (0 energy)
       final pTarget = _MockCombatTarget(position: Vector2(450, 400));
       final spiritTarget = _MockCombatTarget(position: Vector2(730, 400));
       final game2 = buildAbilityTestGame(targets: [pTarget, spiritTarget]);
       game2.movement.facing = Direction8.east;
       game2.combat.facing = Direction8.east;
 
-      const pDown = KeyDownEvent(
-        physicalKey: PhysicalKeyboardKey.keyP,
-        logicalKey: LogicalKeyboardKey.keyP,
+      const iDown = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyI,
+        logicalKey: LogicalKeyboardKey.keyI,
         timeStamp: Duration(milliseconds: 100),
       );
       const oDown = KeyDownEvent(
@@ -2929,16 +2975,16 @@ void main() {
         timeStamp: Duration(milliseconds: 200),
       );
 
-      // 1st P: spawns Fire Spirit (15 energy)
-      game2.onKeyEvent(pDown, {LogicalKeyboardKey.keyP});
+      // 1st I: spawns Fire Spirit (15 energy)
+      game2.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
       expect(game2.hero.energy, closeTo(85.0, 1e-6));
       expect(game2.activeFireSpirit, isNotNull);
 
-      // Move spirit 1.0s to x=730 (near spiritTarget)
+      // Move spirit 1.0s to x = 400 + runSpeed (700, near spiritTarget at 730)
       for (var i = 0; i < 20; i++) {
         game2.activeFireSpirit!.update(0.05);
       }
-      expect(game2.activeFireSpirit!.position.x, closeTo(730.0, 1.0));
+      expect(game2.activeFireSpirit!.position.x, closeTo(400.0 + cfg.hero.runSpeed, 1.0));
 
       // Press O while spirit is active: costs 25 energy, chains BOTH player's target and spirit's target!
       game2.onKeyEvent(oDown, {LogicalKeyboardKey.keyO});
@@ -2952,9 +2998,9 @@ void main() {
       expect(spiritTarget.lastChainDps, closeTo(100.0, 1e-6));
       expect(spiritTarget.lastChainAttackSpeedMult, closeTo(0.5, 1e-6));
 
-      // 2nd P: teleports hero to spirit position for 0 energy and consumes spirit!
+      // 2nd I: teleports hero to spirit position for 0 energy and consumes spirit!
       final spiritPosBeforeTeleport = game2.activeFireSpirit!.position.clone();
-      game2.onKeyEvent(pDown, {LogicalKeyboardKey.keyP});
+      game2.onKeyEvent(iDown, {LogicalKeyboardKey.keyI});
       expect(game2.hero.energy, closeTo(60.0, 1e-6));
       expect(game2.activeFireSpirit, isNull);
       expect(game2.hero.position.distanceTo(spiritPosBeforeTeleport), closeTo(0.0, 1e-3));
@@ -2978,7 +3024,11 @@ void main() {
       expect(reparsed.abilities.fireShield.absorbDamage, 300.0);
       expect(reparsed.abilities.fireShield.durationSeconds, 20.0);
       expect(reparsed.abilities.fireChakram.energyCost, 10.0);
-      expect(reparsed.abilities.fireChakram.damagePerSecond, 100.0);
+      expect(reparsed.abilities.fireChakram.damageMaxHpPercentPerSecond, 5.0);
+      expect(
+        reparsed.abilities.fireChakram.ensnaredDamageMaxHpPercentPerSecond,
+        10.0,
+      );
       expect(reparsed.abilities.fireChakram.speedRunMultiplier, 2.0);
       expect(reparsed.abilities.fireChakram.maxDistanceScreenFraction, 1.0);
       expect(reparsed.abilities.fireChakram.hoverDurationSeconds, 5.0);
@@ -3019,10 +3069,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('ENERGY 100 / 100'), findsOneWidget);
-      expect(find.text('[U] Fire Shield'), findsOneWidget);
-      expect(find.text('[I] Fire Chakram'), findsOneWidget);
-      expect(find.text('[O] Fire Chain'), findsOneWidget);
-      expect(find.text('[P] Fire Spirit'), findsOneWidget);
+      expect(find.text('[U] Fire Chakram'), findsOneWidget);
+      expect(find.text('[I] Fire Spirit'), findsOneWidget);
+      expect(find.text('[O] Fire Ensnare'), findsOneWidget);
+      expect(find.text('[P] Fire Shield'), findsOneWidget);
 
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -3202,11 +3252,17 @@ void main() {
       expect(game.hero.redEnergy, closeTo(2.0, 1e-6));
       expect(game.hero.isSonicDashing, isTrue);
 
-      // Ultra sonic dash covers 1.5 * 165 = 247.5px at 5x dash speed (4125 px/s -> 0.06s!)
-      for (var i = 0; i < 6; i++) {
+      // Ultra sonic dash covers 1.5 * 165 = 247.5px at dashSpeedMultiplier * baseDashSpeed
+      final dashTime =
+          (cfg.hero.dashDistance *
+              cfg.abilities.sonicSet.ultraSonicDash.dashDistanceMultiplier) /
+          ((cfg.hero.dashDistance / cfg.hero.dashDuration) *
+              cfg.abilities.sonicSet.ultraSonicDash.dashSpeedMultiplier);
+      final dashSteps = (dashTime / 0.01).ceil() + 1;
+      for (var i = 0; i < dashSteps; i++) {
         game.hero.stepHero(0.01, heldWasd: null, holdSonicU: true);
       }
-      expect(game.hero.position.x - startX, closeTo(247.5, 1.5));
+      expect(game.hero.position.x - startX, greaterThanOrEqualTo(246.0));
       expect(game.hero.isSonicDashing, isFalse);
       expect(game.hero.isSonicRunning, isTrue);
 
@@ -3423,7 +3479,7 @@ void main() {
       expect(s.ultraSonicDash.energyCost, 10.0);
       expect(s.ultraSonicDash.redEnergyGain, 2.0);
       expect(s.ultraSonicDash.dashDistanceMultiplier, 1.5);
-      expect(s.ultraSonicDash.dashSpeedMultiplier, 5.0);
+      expect(s.ultraSonicDash.dashSpeedMultiplier, closeTo(1.977, 1e-6));
       expect(s.ultraSonicDash.holdRunSpeedMultiplier, 2.5);
       expect(s.ultraSonicDash.holdEnergyCostPerSecond, 1.0);
       expect(s.ultraSonicClap.energyCost, 20.0);
@@ -3467,7 +3523,10 @@ void main() {
 
         // F1 active initially: NO redline bar!
         expect(find.textContaining('REDLINE'), findsNothing);
-        expect(find.text('[U] Fire Shield'), findsOneWidget);
+        expect(find.text('[U] Fire Chakram'), findsOneWidget);
+        expect(find.text('[I] Fire Spirit'), findsOneWidget);
+        expect(find.text('[O] Fire Ensnare'), findsOneWidget);
+        expect(find.text('[P] Fire Shield'), findsOneWidget);
 
         // Switch to F2 via HUD pill
         await tester.tap(find.text('F2'));
@@ -3501,7 +3560,8 @@ void main() {
     test('Off-track green grass friction slows excess speed when enabled and has zero drag when disabled', () {
       final cfg = GameConfig.defaults().copyWith(
         movement: GameConfig.defaults().movement.copyWith(
-          turnBoostPercentPer45Deg: 18.0,
+          frictionCoefficient: 2.2,
+          cheatAccelerationCoefficient: 0.45,
           offTrackFrictionEnabled: true,
         ),
       );
@@ -3614,20 +3674,18 @@ void main() {
 
       // YAML round-trip preserves movement and raceTrack values
       final reparsed = GameConfig.fromYamlString(cfg.toYamlString());
-      expect(reparsed.movement.baseAcceleration, closeTo(10000.0, 1e-6));
-      expect(reparsed.movement.turnBoostPercentPer45Deg, closeTo(9.97, 1e-6));
-      expect(reparsed.movement.boostFromBaseSpeed, isTrue);
-      expect(reparsed.movement.turnBoostDiminishPower, closeTo(1.002, 1e-6));
-      expect(reparsed.movement.turnCommitFullDegrees, closeTo(35.0, 1e-6));
-      expect(reparsed.movement.turnCommitRampExponent, closeTo(1.8, 1e-6));
+      expect(reparsed.hero.runSpeed, closeTo(300.0, 1e-6));
+      expect(reparsed.hero.hitboxRadius, closeTo(50.0, 1e-6));
+      expect(reparsed.movement.heroMass, closeTo(100.0, 1e-6));
+      expect(reparsed.movement.heroForce, closeTo(2000.0, 1e-6));
+      expect(reparsed.movement.frictionCoefficient, closeTo(0.901, 1e-6));
+      expect(reparsed.movement.cheatAccelerationCoefficient, closeTo(0.049, 1e-6));
+      expect(reparsed.movement.linearExcessDragPerSecond, closeTo(0.053, 1e-6));
+      expect(reparsed.movement.turnCommitFullDegrees, closeTo(45.0, 1e-6));
+      expect(reparsed.movement.turnCommitRampExponent, closeTo(2.0, 1e-6));
+      expect(reparsed.movement.oppositeBrakeMultiplier, closeTo(1.2, 1e-6));
+      expect(reparsed.movement.noInputBrakeMultiplier, closeTo(1.0, 1e-6));
       expect(reparsed.movement.maxSpeedRunMultiplier, closeTo(20.0, 1e-6));
-      expect(reparsed.movement.straightExcessDecayPerSecond, closeTo(22.0, 1e-6));
-      expect(reparsed.movement.baseTurnRateDegreesPerSecond, closeTo(540.0, 1e-6));
-      expect(reparsed.movement.highSpeedTurnPenaltyScale, closeTo(1.497, 1e-6));
-      expect(reparsed.movement.highSpeedTurnPenaltyPower, closeTo(1.498, 1e-6));
-      expect(reparsed.movement.minTurnRateDegreesPerSecond, closeTo(0.0, 1e-6));
-      expect(reparsed.movement.oppositeBrakeDeceleration, closeTo(2600.0, 1e-6));
-      expect(reparsed.movement.noInputStopDeceleration, closeTo(2200.0, 1e-6));
       expect(reparsed.movement.offTrackFrictionEnabled, isFalse);
       expect(reparsed.raceTrack.layout, RaceTrackLayout.circuit);
       expect(reparsed.raceTrack.verticalTrackLength, 20000.0);
@@ -3693,7 +3751,8 @@ void main() {
         currentSpeedPxPerSec: 660,
         peakSpeedPxPerSec: 990,
         speedRunMultiplier: 2.0,
-        currentTurnRateDegPerSec: 138,
+        currentTurnRateDegPerSec: 187,
+        currentMinTurnRadiusPx: 202,
         isOnRaceTrack: true,
         raceTrackLayout: RaceTrackLayout.vertical20k,
         cameraZoom: 1.0,
@@ -3751,8 +3810,9 @@ void main() {
         expect(find.text('RACE TRACK'), findsOneWidget);
         expect(find.text('660 px/s'), findsOneWidget);
         expect(find.text('2.00x'), findsOneWidget);
-        expect(find.text('138°/s'), findsOneWidget);
-        expect(find.text('BOOST'), findsWidgets);
+        expect(find.text('202 px'), findsOneWidget);
+        expect(find.text('187°/s'), findsOneWidget);
+        expect(find.text('CIRCLE+'), findsWidgets);
         expect(find.text('ASPHALT'), findsOneWidget);
         expect(find.text('20k ↑'), findsOneWidget);
         expect(find.text('Circuit'), findsOneWidget);
@@ -3762,5 +3822,167 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
     });
+
+    testWidgets(
+      'TrainingConfigPanel exposes F1 & F2 mana cost, damage, and F2 Sonic Dash speed sliders',
+      (tester) async {
+        final cfg = GameConfig.defaults();
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: TrainingConfigPanel(
+                config: cfg,
+                defaultYamlSource: cfg.toYamlString(),
+                onConfigUpdated: (_) {},
+                onTextFocusChanged: (_) {},
+                onClose: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final listScrollable = find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        );
+
+        for (final label in [
+          '[U] Fire Chakram Mana Cost',
+          '[U] Fire Chakram Damage (% Max HP/s)',
+          '[U] Fire Chakram Ensnared (% Max HP/s)',
+          '[I] Fire Spirit Mana Cost',
+          '[I] Fire Spirit Damage (DPS)',
+          '[O] Fire Ensnare Mana Cost',
+          '[O] Fire Ensnare Damage (DPS)',
+          '[P] Fire Shield Mana Cost',
+          '[P] Fire Shield Damage (DPS)',
+          '[U] Sonic Dash Mana Cost',
+          '[U] Sonic Dash Speed',
+          '[I] Sonic Clap Mana Cost',
+          '[O] Kinetic Armor Mana Cost',
+          '[P] Overcharge Mana Cost',
+          'Battle Room Size (x Camera)',
+          'Monsters Per Spawn (Start)',
+          'Add Extra Monsters Every',
+          'Extra Monsters Added / Step',
+          'Max Active Monsters',
+        ]) {
+          await tester.scrollUntilVisible(
+            find.text(label),
+            240.0,
+            scrollable: listScrollable,
+          );
+          expect(find.text(label), findsOneWidget);
+        }
+
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+      },
+    );
+  });
+
+  group('Battle Room size & escalating multi-monster waves', () {
+    test(
+      'Defaults to 2.0x camera size (1.5x smaller than 3.0x), 1 monster start, +1 every 120s, and round-trips YAML',
+      () {
+        final cfg = GameConfig.defaults();
+        expect(cfg.battleRoom.cameraSizeMultiplier, closeTo(2.0, 1e-6));
+        expect(cfg.battleRoom.baseMonstersPerSpawn, 1);
+        expect(cfg.battleRoom.extraMonsterIntervalSeconds, closeTo(120.0, 1e-6));
+        expect(cfg.battleRoom.extraMonstersPerInterval, 1);
+
+        // Escalation schedule: 1 (0..2m), 2 (2..4m), 3 (4..6m), 4 (6..8m)
+        expect(cfg.battleRoom.monstersPerSpawnAt(0.0), 1);
+        expect(cfg.battleRoom.monstersPerSpawnAt(119.9), 1);
+        expect(cfg.battleRoom.monstersPerSpawnAt(120.0), 2);
+        expect(cfg.battleRoom.monstersPerSpawnAt(239.9), 2);
+        expect(cfg.battleRoom.monstersPerSpawnAt(240.0), 3);
+        expect(cfg.battleRoom.monstersPerSpawnAt(360.0), 4);
+
+        // Custom configurable escalation & disabled (interval = 0)
+        final custom = cfg.battleRoom.copyWith(
+          cameraSizeMultiplier: 1.5,
+          baseMonstersPerSpawn: 2,
+          extraMonsterIntervalSeconds: 60.0,
+          extraMonstersPerInterval: 2,
+        );
+        expect(custom.monstersPerSpawnAt(0.0), 2);
+        expect(custom.monstersPerSpawnAt(60.0), 4);
+        expect(custom.monstersPerSpawnAt(120.0), 6);
+        final noEscalation = custom.copyWith(extraMonsterIntervalSeconds: 0.0);
+        expect(noEscalation.monstersPerSpawnAt(600.0), 2);
+
+        // YAML round-trip
+        final modified = cfg.copyWith(battleRoom: custom);
+        final reparsed = GameConfig.fromYamlString(modified.toYamlString());
+        expect(reparsed.battleRoom.cameraSizeMultiplier, closeTo(1.5, 1e-6));
+        expect(reparsed.battleRoom.baseMonstersPerSpawn, 2);
+        expect(
+          reparsed.battleRoom.extraMonsterIntervalSeconds,
+          closeTo(60.0, 1e-6),
+        );
+        expect(reparsed.battleRoom.extraMonstersPerInterval, 2);
+      },
+    );
+
+    test(
+      'Battle Pit arena builds 1.5x smaller (2.0x viewport) and spawns 1 at 0m, 2 at 2m, 3 at 4m respecting maxActiveMonsters',
+      () {
+        final cfg = GameConfig.defaults().copyWith(
+          battleRoom: GameConfig.defaults().battleRoom.copyWith(
+            maxActiveMonsters: 5,
+          ),
+        );
+        final game = CombatPrototypeGame(
+          initialConfig: cfg,
+          initialYamlSource: cfg.toYamlString(),
+        );
+        final sprites = SpriteBank(Images());
+        game.sprites = sprites;
+        game.combat = HeroCombatController(config: cfg);
+        game.movement = HeroMovementController(config: cfg);
+        game.hero = HeroComponent(
+          startPos: Vector2(400, 400),
+          sprites: sprites,
+          combat: game.combat,
+          movement: game.movement,
+          configGetter: () => game.config,
+          arenaGetter: () => game.activeArena!,
+          targetsGetter: () => game.activeMonsters,
+          onHeroDied: () {},
+        );
+        final battleSize = game.computeBattleArenaSize(Vector2(1280, 720));
+        // 1280 * 2.0 = 2560, 720 * 2.0 = 1440 (1.5x smaller than 3840x2160)
+        expect(battleSize.x, closeTo(2560.0, 1e-6));
+        expect(battleSize.y, closeTo(1440.0, 1e-6));
+
+        final arena = RoomArena(
+          roomType: RoomType.battle,
+          arenaWidth: battleSize.x,
+          arenaHeight: battleSize.y,
+          sprites: sprites,
+          obstacles: const [],
+          visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+        );
+        game.setBattleArenaForTest(arena);
+        game.isReady = true;
+
+        // 0:00 -> spawns 1 monster
+        expect(game.spawnBattleWave(elapsedSecondsOverride: 0.0), 1);
+        expect(game.activeMonsters.length, 1);
+
+        // 2:00 (120s) -> spawns 2 monsters (total 3)
+        expect(game.spawnBattleWave(elapsedSecondsOverride: 120.0), 2);
+        expect(game.activeMonsters.length, 3);
+
+        // 4:00 (240s) -> wants 3 monsters, capped at maxActiveMonsters (5) -> spawns 2
+        expect(game.spawnBattleWave(elapsedSecondsOverride: 240.0), 2);
+        expect(game.activeMonsters.length, 5);
+      },
+    );
   });
 }

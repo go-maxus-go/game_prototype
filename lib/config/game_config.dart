@@ -908,6 +908,9 @@ class BattleRoomConfig {
   const BattleRoomConfig({
     required this.cameraSizeMultiplier,
     required this.spawnIntervalSeconds,
+    this.baseMonstersPerSpawn = 1,
+    this.extraMonsterIntervalSeconds = 120.0,
+    this.extraMonstersPerInterval = 1,
     required this.maxActiveMonsters,
     this.healthPackDropChance = 0.20,
     this.healthPackHealPercent = 40.0,
@@ -920,6 +923,9 @@ class BattleRoomConfig {
 
   final double cameraSizeMultiplier;
   final double spawnIntervalSeconds;
+  final int baseMonstersPerSpawn;
+  final double extraMonsterIntervalSeconds;
+  final int extraMonstersPerInterval;
   final int maxActiveMonsters;
   final double healthPackDropChance;
   final double healthPackHealPercent;
@@ -929,9 +935,25 @@ class BattleRoomConfig {
   final MeleeMonsterConfig meleeMonster;
   final RangedMonsterConfig rangedMonster;
 
+  /// Number of monsters spawned per spawn tick at [elapsedSeconds] into the
+  /// Battle Pit run. Defaults to 1 monster for the first 2 minutes, 2 after
+  /// 2 minutes, 3 after 4 minutes, etc.
+  int monstersPerSpawnAt(double elapsedSeconds) {
+    if (extraMonsterIntervalSeconds <= 0.0 ||
+        extraMonstersPerInterval <= 0 ||
+        elapsedSeconds < 0.0) {
+      return baseMonstersPerSpawn;
+    }
+    final steps = (elapsedSeconds / extraMonsterIntervalSeconds).floor();
+    return baseMonstersPerSpawn + steps * extraMonstersPerInterval;
+  }
+
   BattleRoomConfig copyWith({
     double? cameraSizeMultiplier,
     double? spawnIntervalSeconds,
+    int? baseMonstersPerSpawn,
+    double? extraMonsterIntervalSeconds,
+    int? extraMonstersPerInterval,
     int? maxActiveMonsters,
     double? healthPackDropChance,
     double? healthPackHealPercent,
@@ -943,11 +965,21 @@ class BattleRoomConfig {
   }) {
     return BattleRoomConfig(
       cameraSizeMultiplier: (cameraSizeMultiplier ?? this.cameraSizeMultiplier)
-          .clamp(1.2, 8.0),
+          .clamp(1.0, 8.0),
       spawnIntervalSeconds: _clampMin(
         spawnIntervalSeconds ?? this.spawnIntervalSeconds,
         0.5,
       ),
+      baseMonstersPerSpawn:
+          (baseMonstersPerSpawn ?? this.baseMonstersPerSpawn).clamp(1, 20),
+      extraMonsterIntervalSeconds:
+          (extraMonsterIntervalSeconds ?? this.extraMonsterIntervalSeconds)
+              .clamp(0.0, 600.0),
+      extraMonstersPerInterval:
+          (extraMonstersPerInterval ?? this.extraMonstersPerInterval).clamp(
+            0,
+            10,
+          ),
       maxActiveMonsters: (maxActiveMonsters ?? this.maxActiveMonsters).clamp(
         1,
         150,
@@ -987,7 +1019,7 @@ class BattleRoomConfig {
         map,
         'cameraSizeMultiplier',
         fallback.cameraSizeMultiplier,
-        min: 1.2,
+        min: 1.0,
         max: 8.0,
       ),
       spawnIntervalSeconds: _readDouble(
@@ -995,6 +1027,27 @@ class BattleRoomConfig {
         'spawnIntervalSeconds',
         fallback.spawnIntervalSeconds,
         min: 0.5,
+      ),
+      baseMonstersPerSpawn: _readInt(
+        map,
+        'baseMonstersPerSpawn',
+        fallback.baseMonstersPerSpawn,
+        min: 1,
+        max: 20,
+      ),
+      extraMonsterIntervalSeconds: _readDouble(
+        map,
+        'extraMonsterIntervalSeconds',
+        fallback.extraMonsterIntervalSeconds,
+        min: 0.0,
+        max: 600.0,
+      ),
+      extraMonstersPerInterval: _readInt(
+        map,
+        'extraMonstersPerInterval',
+        fallback.extraMonstersPerInterval,
+        min: 0,
+        max: 10,
       ),
       maxActiveMonsters: _readInt(
         map,
@@ -1048,7 +1101,7 @@ class BattleRoomConfig {
 }
 
 enum AbilitySetType {
-  fire('Fire', 'F1', 'Pyromancer set (Fire Shield, Chakram, Chain, Spirit)'),
+  fire('Fire', 'F1', 'Pyromancer set (Chakram, Spirit, Ensnare, Shield)'),
   sonic(
     'Sonic',
     'F2',
@@ -1062,10 +1115,10 @@ enum AbilitySetType {
 }
 
 enum AbilitySlot {
-  fireShield('Fire Shield', 'U', 'Fire aura + 300 barrier'),
-  fireChakram('Fire Chakram', 'I', 'Boomerang ring • Press I to hover/return'),
-  fireChain('Fire Chain', 'O', 'Roots + slows enemies in fire chains'),
-  fireSpirit('Fire Spirit', 'P', 'Send spirit • Press P to teleport');
+  fireChakram('Fire Chakram', 'U', 'Boomerang ring • Press U to hover/return'),
+  fireSpirit('Fire Spirit', 'I', 'Send spirit • Press I to teleport'),
+  fireEnsnare('Fire Ensnare', 'O', 'Roots + slows enemies in fire chains'),
+  fireShield('Fire Shield', 'P', 'Fire aura + 300 barrier');
 
   const AbilitySlot(this.label, this.keyLabel, this.summary);
   final String label;
@@ -1075,13 +1128,13 @@ enum AbilitySlot {
   String labelForSet(AbilitySetType set) {
     if (set == AbilitySetType.fire) return label;
     switch (this) {
-      case AbilitySlot.fireShield:
-        return 'Sonic Dash';
       case AbilitySlot.fireChakram:
-        return 'Sonic Clap';
-      case AbilitySlot.fireChain:
-        return 'Kinetic Armor';
+        return 'Sonic Dash';
       case AbilitySlot.fireSpirit:
+        return 'Sonic Clap';
+      case AbilitySlot.fireEnsnare:
+        return 'Kinetic Armor';
+      case AbilitySlot.fireShield:
         return 'Overcharge';
     }
   }
@@ -1159,7 +1212,8 @@ class FireShieldConfig {
 class FireChakramConfig {
   const FireChakramConfig({
     this.energyCost = 10.0,
-    this.damagePerSecond = 100.0,
+    this.damageMaxHpPercentPerSecond = 5.0,
+    this.ensnaredDamageMaxHpPercentPerSecond = 10.0,
     this.speedRunMultiplier = 2.0,
     this.maxDistanceScreenFraction = 1.0,
     this.hoverDurationSeconds = 5.0,
@@ -1167,7 +1221,8 @@ class FireChakramConfig {
   });
 
   final double energyCost;
-  final double damagePerSecond;
+  final double damageMaxHpPercentPerSecond;
+  final double ensnaredDamageMaxHpPercentPerSecond;
   final double speedRunMultiplier;
   final double maxDistanceScreenFraction;
   final double hoverDurationSeconds;
@@ -1175,7 +1230,8 @@ class FireChakramConfig {
 
   FireChakramConfig copyWith({
     double? energyCost,
-    double? damagePerSecond,
+    double? damageMaxHpPercentPerSecond,
+    double? ensnaredDamageMaxHpPercentPerSecond,
     double? speedRunMultiplier,
     double? maxDistanceScreenFraction,
     double? hoverDurationSeconds,
@@ -1183,7 +1239,13 @@ class FireChakramConfig {
   }) {
     return FireChakramConfig(
       energyCost: _clampMin(energyCost ?? this.energyCost, 0.0),
-      damagePerSecond: _clampMin(damagePerSecond ?? this.damagePerSecond, 0.0),
+      damageMaxHpPercentPerSecond:
+          (damageMaxHpPercentPerSecond ?? this.damageMaxHpPercentPerSecond)
+              .clamp(0.0, 100.0),
+      ensnaredDamageMaxHpPercentPerSecond:
+          (ensnaredDamageMaxHpPercentPerSecond ??
+                  this.ensnaredDamageMaxHpPercentPerSecond)
+              .clamp(0.0, 100.0),
       speedRunMultiplier: (speedRunMultiplier ?? this.speedRunMultiplier)
           .clamp(0.5, 5.0),
       maxDistanceScreenFraction:
@@ -1203,11 +1265,19 @@ class FireChakramConfig {
     if (map == null) return fallback;
     return FireChakramConfig(
       energyCost: _readDouble(map, 'energyCost', fallback.energyCost, min: 0.0),
-      damagePerSecond: _readDouble(
+      damageMaxHpPercentPerSecond: _readDouble(
         map,
-        'damagePerSecond',
-        fallback.damagePerSecond,
+        'damageMaxHpPercentPerSecond',
+        fallback.damageMaxHpPercentPerSecond,
         min: 0.0,
+        max: 100.0,
+      ),
+      ensnaredDamageMaxHpPercentPerSecond: _readDouble(
+        map,
+        'ensnaredDamageMaxHpPercentPerSecond',
+        fallback.ensnaredDamageMaxHpPercentPerSecond,
+        min: 0.0,
+        max: 100.0,
       ),
       speedRunMultiplier: _readDouble(
         map,
@@ -1393,7 +1463,7 @@ class UltraSonicDashConfig {
     this.energyCost = 10.0,
     this.redEnergyGain = 2.0,
     this.dashDistanceMultiplier = 1.5,
-    this.dashSpeedMultiplier = 5.0,
+    this.dashSpeedMultiplier = 1.977,
     this.holdRunSpeedMultiplier = 2.5,
     this.holdEnergyCostPerSecond = 1.0,
     this.holdTurnRateDegreesPerSecond = 135.0,
@@ -1903,77 +1973,66 @@ class AbilitiesConfig {
 
 class MovementConfig {
   const MovementConfig({
-    this.baseAcceleration = 10000.0,
-    this.turnBoostPercentPer45Deg = 9.97,
-    this.boostFromBaseSpeed = true,
-    this.turnBoostDiminishPower = 1.002,
-    this.turnCommitFullDegrees = 35.0,
-    this.turnCommitRampExponent = 1.8,
+    this.heroMass = 100.0,
+    this.heroForce = 2000.0,
+    this.frictionCoefficient = 0.901,
+    this.cheatAccelerationCoefficient = 0.049,
+    this.linearExcessDragPerSecond = 0.053,
+    this.turnCommitFullDegrees = 45.0,
+    this.turnCommitRampExponent = 2.0,
+    this.oppositeBrakeMultiplier = 1.2,
+    this.noInputBrakeMultiplier = 1.0,
     this.maxSpeedRunMultiplier = 20.0,
-    this.straightExcessDecayPerSecond = 22.0,
-    this.baseTurnRateDegreesPerSecond = 540.0,
-    this.highSpeedTurnPenaltyScale = 1.497,
-    this.highSpeedTurnPenaltyPower = 1.498,
-    this.minTurnRateDegreesPerSecond = 0.0,
-    this.oppositeBrakeDeceleration = 2600.0,
-    this.noInputStopDeceleration = 2200.0,
     this.offTrackFrictionEnabled = false,
     this.offTrackDragPerSecond = 2.8,
     this.offTrackMaxSpeedRunMultiplier = 0.65,
   });
 
-  final double baseAcceleration;
-  final double turnBoostPercentPer45Deg;
-  final bool boostFromBaseSpeed;
-  final double turnBoostDiminishPower;
+  final double heroMass;
+  final double heroForce;
+  final double frictionCoefficient;
+  final double cheatAccelerationCoefficient;
+  final double linearExcessDragPerSecond;
   final double turnCommitFullDegrees;
   final double turnCommitRampExponent;
+  final double oppositeBrakeMultiplier;
+  final double noInputBrakeMultiplier;
   final double maxSpeedRunMultiplier;
-  final double straightExcessDecayPerSecond;
-  final double baseTurnRateDegreesPerSecond;
-  final double highSpeedTurnPenaltyScale;
-  final double highSpeedTurnPenaltyPower;
-  final double minTurnRateDegreesPerSecond;
-  final double oppositeBrakeDeceleration;
-  final double noInputStopDeceleration;
   final bool offTrackFrictionEnabled;
   final double offTrackDragPerSecond;
   final double offTrackMaxSpeedRunMultiplier;
 
+  /// Linear propulsion acceleration from Newton's 2nd law (100 px = 1 meter).
+  double get linearAccelerationPxPerSec2 =>
+      (heroForce / (heroMass > 1.0 ? heroMass : 1.0)) * 100.0;
+
   MovementConfig copyWith({
-    double? baseAcceleration,
-    double? turnBoostPercentPer45Deg,
-    bool? boostFromBaseSpeed,
-    double? turnBoostDiminishPower,
+    double? heroMass,
+    double? heroForce,
+    double? frictionCoefficient,
+    double? cheatAccelerationCoefficient,
+    double? linearExcessDragPerSecond,
     double? turnCommitFullDegrees,
     double? turnCommitRampExponent,
+    double? oppositeBrakeMultiplier,
+    double? noInputBrakeMultiplier,
     double? maxSpeedRunMultiplier,
-    double? straightExcessDecayPerSecond,
-    double? baseTurnRateDegreesPerSecond,
-    double? highSpeedTurnPenaltyScale,
-    double? highSpeedTurnPenaltyPower,
-    double? minTurnRateDegreesPerSecond,
-    double? oppositeBrakeDeceleration,
-    double? noInputStopDeceleration,
     bool? offTrackFrictionEnabled,
     double? offTrackDragPerSecond,
     double? offTrackMaxSpeedRunMultiplier,
   }) {
     return MovementConfig(
-      baseAcceleration: (baseAcceleration ?? this.baseAcceleration).clamp(
-        0.0,
-        20000.0,
-      ),
-      turnBoostPercentPer45Deg:
-          (turnBoostPercentPer45Deg ?? this.turnBoostPercentPer45Deg).clamp(
+      heroMass: (heroMass ?? this.heroMass).clamp(1.0, 1000.0),
+      heroForce: (heroForce ?? this.heroForce).clamp(0.0, 100000.0),
+      frictionCoefficient: (frictionCoefficient ?? this.frictionCoefficient)
+          .clamp(0.0, 30.0),
+      cheatAccelerationCoefficient:
+          (cheatAccelerationCoefficient ?? this.cheatAccelerationCoefficient)
+              .clamp(0.0, 20.0),
+      linearExcessDragPerSecond:
+          (linearExcessDragPerSecond ?? this.linearExcessDragPerSecond).clamp(
             0.0,
-            500.0,
-          ),
-      boostFromBaseSpeed: boostFromBaseSpeed ?? this.boostFromBaseSpeed,
-      turnBoostDiminishPower:
-          (turnBoostDiminishPower ?? this.turnBoostDiminishPower).clamp(
-            0.0,
-            8.0,
+            20.0,
           ),
       turnCommitFullDegrees:
           (turnCommitFullDegrees ?? this.turnCommitFullDegrees).clamp(
@@ -1985,39 +2044,20 @@ class MovementConfig {
             0.0,
             5.0,
           ),
+      oppositeBrakeMultiplier:
+          (oppositeBrakeMultiplier ?? this.oppositeBrakeMultiplier).clamp(
+            0.0,
+            20.0,
+          ),
+      noInputBrakeMultiplier:
+          (noInputBrakeMultiplier ?? this.noInputBrakeMultiplier).clamp(
+            0.0,
+            20.0,
+          ),
       maxSpeedRunMultiplier:
           (maxSpeedRunMultiplier ?? this.maxSpeedRunMultiplier).clamp(
             1.0,
             25.0,
-          ),
-      straightExcessDecayPerSecond:
-          (straightExcessDecayPerSecond ?? this.straightExcessDecayPerSecond)
-              .clamp(0.0, 10000.0),
-      baseTurnRateDegreesPerSecond:
-          (baseTurnRateDegreesPerSecond ?? this.baseTurnRateDegreesPerSecond)
-              .clamp(0.0, 720.0),
-      highSpeedTurnPenaltyScale:
-          (highSpeedTurnPenaltyScale ?? this.highSpeedTurnPenaltyScale).clamp(
-            0.0,
-            10.0,
-          ),
-      highSpeedTurnPenaltyPower:
-          (highSpeedTurnPenaltyPower ?? this.highSpeedTurnPenaltyPower).clamp(
-            0.0,
-            8.0,
-          ),
-      minTurnRateDegreesPerSecond:
-          (minTurnRateDegreesPerSecond ?? this.minTurnRateDegreesPerSecond)
-              .clamp(0.0, 720.0),
-      oppositeBrakeDeceleration:
-          (oppositeBrakeDeceleration ?? this.oppositeBrakeDeceleration).clamp(
-            0.0,
-            25000.0,
-          ),
-      noInputStopDeceleration:
-          (noInputStopDeceleration ?? this.noInputStopDeceleration).clamp(
-            0.0,
-            25000.0,
           ),
       offTrackFrictionEnabled:
           offTrackFrictionEnabled ?? this.offTrackFrictionEnabled,
@@ -2038,31 +2078,40 @@ class MovementConfig {
   ) {
     if (map == null) return fallback;
     return MovementConfig(
-      baseAcceleration: _readDouble(
+      heroMass: _readDouble(
         map,
-        'baseAcceleration',
-        fallback.baseAcceleration,
-        min: 0.0,
-        max: 20000.0,
+        'heroMass',
+        fallback.heroMass,
+        min: 1.0,
+        max: 1000.0,
       ),
-      turnBoostPercentPer45Deg: _readDouble(
+      heroForce: _readDouble(
         map,
-        'turnBoostPercentPer45Deg',
-        fallback.turnBoostPercentPer45Deg,
+        'heroForce',
+        fallback.heroForce,
         min: 0.0,
-        max: 500.0,
+        max: 100000.0,
       ),
-      boostFromBaseSpeed: _readBool(
+      frictionCoefficient: _readDouble(
         map,
-        'boostFromBaseSpeed',
-        fallback.boostFromBaseSpeed,
-      ),
-      turnBoostDiminishPower: _readDouble(
-        map,
-        'turnBoostDiminishPower',
-        fallback.turnBoostDiminishPower,
+        'frictionCoefficient',
+        fallback.frictionCoefficient,
         min: 0.0,
-        max: 8.0,
+        max: 30.0,
+      ),
+      cheatAccelerationCoefficient: _readDouble(
+        map,
+        'cheatAccelerationCoefficient',
+        fallback.cheatAccelerationCoefficient,
+        min: 0.0,
+        max: 20.0,
+      ),
+      linearExcessDragPerSecond: _readDouble(
+        map,
+        'linearExcessDragPerSecond',
+        fallback.linearExcessDragPerSecond,
+        min: 0.0,
+        max: 20.0,
       ),
       turnCommitFullDegrees: _readDouble(
         map,
@@ -2078,61 +2127,26 @@ class MovementConfig {
         min: 0.0,
         max: 5.0,
       ),
+      oppositeBrakeMultiplier: _readDouble(
+        map,
+        'oppositeBrakeMultiplier',
+        fallback.oppositeBrakeMultiplier,
+        min: 0.0,
+        max: 20.0,
+      ),
+      noInputBrakeMultiplier: _readDouble(
+        map,
+        'noInputBrakeMultiplier',
+        fallback.noInputBrakeMultiplier,
+        min: 0.0,
+        max: 20.0,
+      ),
       maxSpeedRunMultiplier: _readDouble(
         map,
         'maxSpeedRunMultiplier',
         fallback.maxSpeedRunMultiplier,
         min: 1.0,
         max: 25.0,
-      ),
-      straightExcessDecayPerSecond: _readDouble(
-        map,
-        'straightExcessDecayPerSecond',
-        fallback.straightExcessDecayPerSecond,
-        min: 0.0,
-        max: 10000.0,
-      ),
-      baseTurnRateDegreesPerSecond: _readDouble(
-        map,
-        'baseTurnRateDegreesPerSecond',
-        fallback.baseTurnRateDegreesPerSecond,
-        min: 0.0,
-        max: 720.0,
-      ),
-      highSpeedTurnPenaltyScale: _readDouble(
-        map,
-        'highSpeedTurnPenaltyScale',
-        fallback.highSpeedTurnPenaltyScale,
-        min: 0.0,
-        max: 10.0,
-      ),
-      highSpeedTurnPenaltyPower: _readDouble(
-        map,
-        'highSpeedTurnPenaltyPower',
-        fallback.highSpeedTurnPenaltyPower,
-        min: 0.0,
-        max: 8.0,
-      ),
-      minTurnRateDegreesPerSecond: _readDouble(
-        map,
-        'minTurnRateDegreesPerSecond',
-        fallback.minTurnRateDegreesPerSecond,
-        min: 0.0,
-        max: 720.0,
-      ),
-      oppositeBrakeDeceleration: _readDouble(
-        map,
-        'oppositeBrakeDeceleration',
-        fallback.oppositeBrakeDeceleration,
-        min: 0.0,
-        max: 25000.0,
-      ),
-      noInputStopDeceleration: _readDouble(
-        map,
-        'noInputStopDeceleration',
-        fallback.noInputStopDeceleration,
-        min: 0.0,
-        max: 25000.0,
       ),
       offTrackFrictionEnabled: _readBool(
         map,
@@ -2325,10 +2339,10 @@ class GameConfig {
     return const GameConfig(
       hero: HeroConfig(
         maxHp: 250.0,
-        runSpeed: 330.0,
+        runSpeed: 300.0,
         dashDistance: 165.0,
         dashDuration: 0.20,
-        hitboxRadius: 20.0,
+        hitboxRadius: 50.0,
         invulnerabilitySeconds: 0.35,
       ),
       combo: ComboConfig(
@@ -2565,8 +2579,11 @@ class GameConfig {
         dummyRegenDelaySeconds: 3.0,
       ),
       battleRoom: BattleRoomConfig(
-        cameraSizeMultiplier: 3.0,
+        cameraSizeMultiplier: 2.0,
         spawnIntervalSeconds: 5.0,
+        baseMonstersPerSpawn: 1,
+        extraMonsterIntervalSeconds: 120.0,
+        extraMonstersPerInterval: 1,
         maxActiveMonsters: 35,
         hpPercentPerSpawn: 7.0,
         damagePercentPerSpawn: 5.0,
@@ -2657,20 +2674,16 @@ hero:
   invulnerabilitySeconds: ${_fmt(hero.invulnerabilitySeconds)}
 
 movement:
-  baseAcceleration: ${_fmt(movement.baseAcceleration)}
-  turnBoostPercentPer45Deg: ${_fmt(movement.turnBoostPercentPer45Deg)}
-  boostFromBaseSpeed: ${movement.boostFromBaseSpeed}
-  turnBoostDiminishPower: ${_fmt(movement.turnBoostDiminishPower)}
+  heroMass: ${_fmt(movement.heroMass)}
+  heroForce: ${_fmt(movement.heroForce)}
+  frictionCoefficient: ${_fmt(movement.frictionCoefficient)}
+  cheatAccelerationCoefficient: ${_fmt(movement.cheatAccelerationCoefficient)}
+  linearExcessDragPerSecond: ${_fmt(movement.linearExcessDragPerSecond)}
   turnCommitFullDegrees: ${_fmt(movement.turnCommitFullDegrees)}
   turnCommitRampExponent: ${_fmt(movement.turnCommitRampExponent)}
+  oppositeBrakeMultiplier: ${_fmt(movement.oppositeBrakeMultiplier)}
+  noInputBrakeMultiplier: ${_fmt(movement.noInputBrakeMultiplier)}
   maxSpeedRunMultiplier: ${_fmt(movement.maxSpeedRunMultiplier)}
-  straightExcessDecayPerSecond: ${_fmt(movement.straightExcessDecayPerSecond)}
-  baseTurnRateDegreesPerSecond: ${_fmt(movement.baseTurnRateDegreesPerSecond)}
-  highSpeedTurnPenaltyScale: ${_fmt(movement.highSpeedTurnPenaltyScale)}
-  highSpeedTurnPenaltyPower: ${_fmt(movement.highSpeedTurnPenaltyPower)}
-  minTurnRateDegreesPerSecond: ${_fmt(movement.minTurnRateDegreesPerSecond)}
-  oppositeBrakeDeceleration: ${_fmt(movement.oppositeBrakeDeceleration)}
-  noInputStopDeceleration: ${_fmt(movement.noInputStopDeceleration)}
   offTrackFrictionEnabled: ${movement.offTrackFrictionEnabled}
   offTrackDragPerSecond: ${_fmt(movement.offTrackDragPerSecond)}
   offTrackMaxSpeedRunMultiplier: ${_fmt(movement.offTrackMaxSpeedRunMultiplier)}
@@ -2710,6 +2723,9 @@ trainingRoom:
 battleRoom:
   cameraSizeMultiplier: ${_fmt(battleRoom.cameraSizeMultiplier)}
   spawnIntervalSeconds: ${_fmt(battleRoom.spawnIntervalSeconds)}
+  baseMonstersPerSpawn: ${battleRoom.baseMonstersPerSpawn}
+  extraMonsterIntervalSeconds: ${_fmt(battleRoom.extraMonsterIntervalSeconds)}
+  extraMonstersPerInterval: ${battleRoom.extraMonstersPerInterval}
   maxActiveMonsters: ${battleRoom.maxActiveMonsters}
   healthPackDropChance: ${_fmt(battleRoom.healthPackDropChance)}
   healthPackHealPercent: ${_fmt(battleRoom.healthPackHealPercent)}
@@ -2738,31 +2754,32 @@ abilities:
   maxEnergy: ${_fmt(abilities.maxEnergy)}
   energyRegenPerSecond: ${_fmt(abilities.energyRegenPerSecond)}
   energyOnKill: ${_fmt(abilities.energyOnKill)}
-  fireShield:
-    energyCost: ${_fmt(abilities.fireShield.energyCost)}
-    damagePerSecond: ${_fmt(abilities.fireShield.damagePerSecond)}
-    absorbDamage: ${_fmt(abilities.fireShield.absorbDamage)}
-    durationSeconds: ${_fmt(abilities.fireShield.durationSeconds)}
-    radiusSwordRangeMultiplier: ${_fmt(abilities.fireShield.radiusSwordRangeMultiplier)}
   fireChakram:
     energyCost: ${_fmt(abilities.fireChakram.energyCost)}
-    damagePerSecond: ${_fmt(abilities.fireChakram.damagePerSecond)}
+    damageMaxHpPercentPerSecond: ${_fmt(abilities.fireChakram.damageMaxHpPercentPerSecond)}
+    ensnaredDamageMaxHpPercentPerSecond: ${_fmt(abilities.fireChakram.ensnaredDamageMaxHpPercentPerSecond)}
     speedRunMultiplier: ${_fmt(abilities.fireChakram.speedRunMultiplier)}
     maxDistanceScreenFraction: ${_fmt(abilities.fireChakram.maxDistanceScreenFraction)}
     hoverDurationSeconds: ${_fmt(abilities.fireChakram.hoverDurationSeconds)}
     radiusHeroMultiplier: ${_fmt(abilities.fireChakram.radiusHeroMultiplier)}
-  fireChain:
-    energyCost: ${_fmt(abilities.fireChain.energyCost)}
-    damagePerSecond: ${_fmt(abilities.fireChain.damagePerSecond)}
-    durationSeconds: ${_fmt(abilities.fireChain.durationSeconds)}
-    attackSpeedSlowPercent: ${_fmt(abilities.fireChain.attackSpeedSlowPercent)}
-    radiusSwordRangeMultiplier: ${_fmt(abilities.fireChain.radiusSwordRangeMultiplier)}
   fireSpirit:
     energyCost: ${_fmt(abilities.fireSpirit.energyCost)}
     damagePerSecond: ${_fmt(abilities.fireSpirit.damagePerSecond)}
     speedRunMultiplier: ${_fmt(abilities.fireSpirit.speedRunMultiplier)}
     maxDistanceScreenFraction: ${_fmt(abilities.fireSpirit.maxDistanceScreenFraction)}
     radiusHeroMultiplier: ${_fmt(abilities.fireSpirit.radiusHeroMultiplier)}
+  fireChain:
+    energyCost: ${_fmt(abilities.fireChain.energyCost)}
+    damagePerSecond: ${_fmt(abilities.fireChain.damagePerSecond)}
+    durationSeconds: ${_fmt(abilities.fireChain.durationSeconds)}
+    attackSpeedSlowPercent: ${_fmt(abilities.fireChain.attackSpeedSlowPercent)}
+    radiusSwordRangeMultiplier: ${_fmt(abilities.fireChain.radiusSwordRangeMultiplier)}
+  fireShield:
+    energyCost: ${_fmt(abilities.fireShield.energyCost)}
+    damagePerSecond: ${_fmt(abilities.fireShield.damagePerSecond)}
+    absorbDamage: ${_fmt(abilities.fireShield.absorbDamage)}
+    durationSeconds: ${_fmt(abilities.fireShield.durationSeconds)}
+    radiusSwordRangeMultiplier: ${_fmt(abilities.fireShield.radiusSwordRangeMultiplier)}
   sonicSet:
     maxRedEnergy: ${_fmt(abilities.sonicSet.maxRedEnergy)}
     redEnergyDecayPerSecond: ${_fmt(abilities.sonicSet.redEnergyDecayPerSecond)}
