@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flame/game.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -9,6 +12,24 @@ import 'ui/training_config_panel.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    // Work around a Flutter Web startup/hot-restart race where a buffered
+    // SystemChannels.keyEvent raw message drains before the first KeyData
+    // arrives and locks KeyEventManager._transitMode to rawKeyData, crashing
+    // subsequent Web KeyData events. Sending the documented (0, 0) empty probe
+    // sets transitMode to keyDataThenRawKeyData with zero side effects.
+    // ignore: deprecated_member_use
+    ServicesBinding.instance.keyEventManager.handleKeyData(
+      const ui.KeyData(
+        timeStamp: Duration.zero,
+        type: ui.KeyEventType.down,
+        physical: 0,
+        logical: 0,
+        character: null,
+        synthesized: false,
+      ),
+    );
+  }
   String yamlText;
   GameConfig initialConfig;
   try {

@@ -35,7 +35,7 @@ class EnemyMonster extends CombatTarget {
     required this.tierNumber,
   }) : super(
          position: spawnPos.clone(),
-         bodyRadius: archetype == MonsterArchetype.melee ? 24.0 : 20.0,
+         bodyRadius: archetype == MonsterArchetype.melee ? 18.0 : 17.0,
        ) {
     _maxHp = _computeBaseMaxHp() * hpMultiplier;
     _hp = _maxHp;
@@ -47,6 +47,10 @@ class EnemyMonster extends CombatTarget {
   static const double _deathAnimDurationSeconds = 0.80;
   static const double _deathCorpseHoldSeconds = 0.45;
   static const int _goblinFrameCount = 12;
+
+  // Scaled to ~115 cm relative to the 190 cm Knight (~70.5 px tall -> ~42.6 px goblins)
+  static const double _meleeGoblinDrawSize = 78.0;
+  static const double _throwerGoblinDrawSize = 85.0;
 
   final MonsterArchetype archetype;
   final SpriteBank sprites;
@@ -820,10 +824,13 @@ class EnemyMonster extends CombatTarget {
         128.0,
         128.0,
       );
-      const drawSize = 118.0;
-      const dst = ui.Rect.fromLTWH(
+      final drawSize = archetype == MonsterArchetype.melee
+          ? _meleeGoblinDrawSize
+          : _throwerGoblinDrawSize;
+      final footAnchor = archetype == MonsterArchetype.melee ? 0.74 : 0.76;
+      final dst = ui.Rect.fromLTWH(
         -drawSize * 0.5,
-        -drawSize * 0.72,
+        -drawSize * footAnchor,
         drawSize,
         drawSize,
       );
@@ -915,9 +922,9 @@ class EnemyMonster extends CombatTarget {
     if (_burnVisualTimer > 0 && sprites.isLoaded) {
       final fIdx = ((_animClock * 12.0).floor()) % 4;
       final src = ui.Rect.fromLTWH(fIdx * 128.0, 0, 128, 128);
-      final flameSize = _fireChainTimer > 0 ? 52.0 : 38.0;
+      final flameSize = _fireChainTimer > 0 ? 40.0 : 30.0;
       final dst = ui.Rect.fromCenter(
-        center: const ui.Offset(0, -26),
+        center: const ui.Offset(0, -18),
         width: flameSize,
         height: flameSize,
       );
@@ -928,37 +935,37 @@ class EnemyMonster extends CombatTarget {
       for (var i = 0; i < 3; i++) {
         final a = _animClock * 8.0 + _stunTimer * 7.0 + i * (2 * math.pi / 3);
         canvas.drawCircle(
-          ui.Offset(math.cos(a) * 18.0, -96.0 + math.sin(a) * 6.0),
-          3.5,
+          ui.Offset(math.cos(a) * 14.0, -58.0 + math.sin(a) * 4.5),
+          3.0,
           _starPaint,
         );
       }
     }
 
     if (_disorientTimer > 0) {
-      final wobble = math.sin(_animClock * 12.0) * 3.0;
+      final wobble = math.sin(_animClock * 12.0) * 2.5;
       canvas.drawOval(
         ui.Rect.fromCenter(
-          center: ui.Offset(wobble, -82.0),
-          width: 34.0,
-          height: 11.0,
+          center: ui.Offset(wobble, -50.0),
+          width: 28.0,
+          height: 9.0,
         ),
         _disorientRingPaint,
       );
       canvas.drawOval(
         ui.Rect.fromCenter(
-          center: ui.Offset(-wobble, -86.0),
-          width: 22.0,
-          height: 7.0,
+          center: ui.Offset(-wobble, -53.5),
+          width: 18.0,
+          height: 6.0,
         ),
         _disorientRingPaint,
       );
     }
 
     // Overhead HP bar
-    final barTop = archetype == MonsterArchetype.melee ? -96.0 : -92.0;
-    const barW = 52.0;
-    const barH = 6.0;
+    final barTop = -58.0;
+    const barW = 44.0;
+    const barH = 5.5;
     canvas.drawRRect(
       ui.RRect.fromRectAndRadius(
         ui.Rect.fromLTWH(-barW * 0.5, barTop, barW, barH),
@@ -1048,12 +1055,11 @@ class EnemyMonster extends CombatTarget {
     );
     final ox = math.cos(_attackAngle) * lunge;
     final oy = math.sin(_attackAngle) * lunge;
-    const drawSize = 118.0;
     final dst = ui.Rect.fromLTWH(
-      -drawSize * 0.5 + ox,
-      -drawSize * 0.72 + oy,
-      drawSize,
-      drawSize,
+      -_meleeGoblinDrawSize * 0.5 + ox,
+      -_meleeGoblinDrawSize * 0.74 + oy,
+      _meleeGoblinDrawSize,
+      _meleeGoblinDrawSize,
     );
     canvas.drawImageRect(sprites.goblinImage(sheet), src, dst, spritePaint);
   }
@@ -1125,12 +1131,11 @@ class EnemyMonster extends CombatTarget {
     );
     final ox = math.cos(_attackAngle) * lunge;
     final oy = math.sin(_attackAngle) * lunge;
-    const drawSize = 114.0;
     final dst = ui.Rect.fromLTWH(
-      -drawSize * 0.5 + ox,
-      -drawSize * 0.72 + oy,
-      drawSize,
-      drawSize,
+      -_throwerGoblinDrawSize * 0.5 + ox,
+      -_throwerGoblinDrawSize * 0.76 + oy,
+      _throwerGoblinDrawSize,
+      _throwerGoblinDrawSize,
     );
     canvas.drawImageRect(
       sprites.goblinThrowerImage(sheet),
