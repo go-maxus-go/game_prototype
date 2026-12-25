@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flame/components.dart';
 
+import '../../combat/combat_controller.dart';
 import '../../config/game_config.dart';
 import '../sprite_bank.dart';
 import 'damage_target.dart';
@@ -41,7 +42,11 @@ class EnemyMonster extends CombatTarget {
     priority = position.y.round();
   }
 
-  static const double _strikeDurationSeconds = 0.26;
+  static const double _strikeDurationSeconds = 0.28;
+  static const double _hitReactDurationSeconds = 0.24;
+  static const double _deathAnimDurationSeconds = 0.80;
+  static const double _deathCorpseHoldSeconds = 0.45;
+  static const int _goblinFrameCount = 12;
 
   final MonsterArchetype archetype;
   final SpriteBank sprites;
@@ -63,14 +68,21 @@ class EnemyMonster extends CombatTarget {
   late double _maxHp;
   late double _hp;
   bool _dead = false;
+  bool _playingDeathAnim = false;
+  double _deathElapsed = 0.0;
 
   _MonsterState _state = _MonsterState.chasing;
   double _stateTimer = 0.0;
   double _stunTimer = 0.0;
   double _hitFlashTimer = 0.0;
+  double _hitReactTimer = 0.0;
   double _animClock = 0.0;
   bool _facingLeft = false;
+  Direction8 _facing = Direction8.south;
   double _attackAngle = 0.0;
+
+  bool get isPlayingDeathAnimation => _playingDeathAnim;
+  Direction8 get facing => _facing;
 
   // Fire Chain & continuous fire DoT state
   double _fireChainTimer = 0.0;
@@ -104,7 +116,9 @@ class EnemyMonster extends CombatTarget {
   static final ui.Paint _shadowPaint = ui.Paint()
     ..color = const ui.Color(0x55000000);
   static final ui.Paint _baseSpritePaint = ui.Paint()
-    ..filterQuality = ui.FilterQuality.none;
+    ..filterQuality = ui.FilterQuality.medium;
+  static final ui.Paint _deathFadePaint = ui.Paint()
+    ..filterQuality = ui.FilterQuality.medium;
   static final ui.Paint _hitFlashSpritePaint = ui.Paint()
     ..filterQuality = ui.FilterQuality.none
     ..colorFilter = const ui.ColorFilter.mode(
@@ -238,6 +252,9 @@ class EnemyMonster extends CombatTarget {
     final amplifiedDamage = damage * effectiveDamageTakenMultiplier;
     _hp -= amplifiedDamage;
     _hitFlashTimer = 0.14;
+    if (_state != _MonsterState.windup && _state != _MonsterState.striking) {
+      _hitReactTimer = _hitReactDurationSeconds;
+    }
 
     if (stunSeconds > 0) {
       _stunTimer = math.max(_stunTimer, stunSeconds);
@@ -394,6 +411,20 @@ class EnemyMonster extends CombatTarget {
   void _die() {
     if (_dead) return;
     _dead = true;
+    _fireChainTimer = 0.0;
+    _disorientTimer = 0.0;
+    _burnVisualTimer = 0.0;
+    _stunTimer = 0.0;
+    onKilled(this);
+
+    if (archetype == MonsterArchetype.melee && sprites.hasGoblinSprites) {
+      // Play the full 8-direction Goblin face-plant death animation & brief corpse fade!
+      _playingDeathAnim = true;
+      _deathElapsed = 0.0;
+      priority = position.y.round() - 500;
+      return;
+    }
+
     parent?.add(
       SpriteSheetBurstVfx(
         sheet: sprites.explosionSheet,
@@ -405,17 +436,29 @@ class EnemyMonster extends CombatTarget {
         duration: 0.42,
       ),
     );
-    onKilled(this);
     removeFromParent();
   }
 
   @override
   void update(double dt) {
     super.update(dt);
-    if (_dead) return;
+    if (_dead) {
+      if (_playingDeathAnim) {
+        _deathElapsed += dt;
+        if (_deathElapsed >=
+            _deathAnimDurationSeconds + _deathCorpseHoldSeconds) {
+          _playingDeathAnim = false;
+          removeFromParent();
+        }
+      }
+      return;
+    }
 
     if (_hitFlashTimer > 0) {
       _hitFlashTimer = math.max(0.0, _hitFlashTimer - dt);
+    }
+    if (_hitReactTimer > 0) {
+      _hitReactTimer = math.max(0.0, _hitReactTimer - dt);
     }
     if (_burnVisualTimer > 0) {
       _burnVisualTimer = math.max(0.0, _burnVisualTimer - dt);
@@ -475,8 +518,13 @@ class EnemyMonster extends CombatTarget {
     final toHeroX = heroPos.x - position.x;
     final toHeroY = heroPos.y - position.y;
     final distToHero = math.sqrt(toHeroX * toHeroX + toHeroY * toHeroY);
-    if (_state != _MonsterState.striking && toHeroX.abs() > 2.0) {
-      _facingLeft = toHeroX < 0;
+    if (_state != _MonsterState.striking) {
+      if (toHeroX.abs() > 2.0) {
+        _facingLeft = toHeroX < 0;
+      }
+      if (distToHero > 4.0) {
+        _facing = Direction8.fromAngle(math.atan2(toHeroY, toHeroX));
+      }
     }
 
     final atkRange = _effectiveAttackRange;
@@ -631,6 +679,57 @@ class EnemyMonster extends CombatTarget {
       return;
     }
 
+    // While playing death animation, render only the fading shadow + dying goblin corpse!
+    if (_dead) {
+      if (!_playingDeathAnim || !sprites.hasGoblinSprites) return;
+      final totalDeath = _deathAnimDurationSeconds + _deathCorpseHoldSeconds;
+      final fadeStart = _deathAnimDurationSeconds + _deathCorpseHoldSeconds * 0.25;
+      final alpha = _deathElapsed <= fadeStart
+          ? 1.0
+          : (1.0 -
+                    ((_deathElapsed - fadeStart) /
+                        math.max(0.05, totalDeath - fadeStart)))
+                .clamp(0.0, 1.0);
+      canvas.drawOval(
+        ui.Rect.fromCenter(
+          center: const ui.Offset(0, 4),
+          width: bodyRadius * 2.2,
+          height: bodyRadius * 1.2,
+        ),
+        _shadowPaint..color = ui.Color.fromRGBO(0, 0, 0, 0.30 * alpha),
+      );
+      _shadowPaint.color = const ui.Color(0x55000000);
+      final progress = (_deathElapsed / _deathAnimDurationSeconds).clamp(
+        0.0,
+        0.999,
+      );
+      final frame = (progress * _goblinFrameCount).floor().clamp(
+        0,
+        _goblinFrameCount - 1,
+      );
+      final src = ui.Rect.fromLTWH(
+        frame * 128.0,
+        _facing.spriteRow * 128.0,
+        128.0,
+        128.0,
+      );
+      const drawSize = 118.0;
+      const dst = ui.Rect.fromLTWH(
+        -drawSize * 0.5,
+        -drawSize * 0.72,
+        drawSize,
+        drawSize,
+      );
+      _deathFadePaint.color = ui.Color.fromRGBO(255, 255, 255, alpha);
+      canvas.drawImageRect(
+        sprites.goblinImage(GoblinSheet.death),
+        src,
+        dst,
+        _deathFadePaint,
+      );
+      return;
+    }
+
     // Ground shadow ellipse
     canvas.drawOval(
       ui.Rect.fromCenter(
@@ -697,7 +796,11 @@ class EnemyMonster extends CombatTarget {
     }
 
     if (archetype == MonsterArchetype.melee) {
-      _renderMeleeOgre(canvas, spritePaint);
+      if (sprites.hasGoblinSprites) {
+        _renderMeleeGoblin(canvas, spritePaint);
+      } else {
+        _renderMeleeOgre(canvas, spritePaint);
+      }
     } else {
       _renderRangedWitch(canvas, spritePaint);
     }
@@ -770,6 +873,80 @@ class EnemyMonster extends CombatTarget {
       ),
       archetype == MonsterArchetype.melee ? _meleeHpPaint : _rangedHpPaint,
     );
+  }
+
+  void _renderMeleeGoblin(ui.Canvas canvas, ui.Paint spritePaint) {
+    final GoblinSheet sheet;
+    final int frame;
+    double lunge = 0.0;
+
+    switch (_state) {
+      case _MonsterState.chasing:
+        if (_hitReactTimer > 0.0) {
+          sheet = GoblinSheet.hit;
+          final p = (1.0 - (_hitReactTimer / _hitReactDurationSeconds)).clamp(
+            0.0,
+            0.999,
+          );
+          frame = (p * _goblinFrameCount).floor().clamp(
+            0,
+            _goblinFrameCount - 1,
+          );
+        } else if (speedMultiplier > 1.25) {
+          sheet = GoblinSheet.run;
+          frame = ((_animClock * 15.0).floor()) % _goblinFrameCount;
+        } else {
+          sheet = GoblinSheet.walk;
+          frame = ((_animClock * 12.0).floor()) % _goblinFrameCount;
+        }
+      case _MonsterState.windup:
+        // Frames 0..4: raise tied-stone club overhead!
+        sheet = GoblinSheet.attack;
+        final p = (1.0 - (_stateTimer / _windupDuration)).clamp(0.0, 0.999);
+        frame = (p * 5.0).floor().clamp(0, 4);
+        lunge = -3.0 * p;
+      case _MonsterState.striking:
+        // Frames 5..11: heavy downward stone-club smash & follow-through!
+        sheet = GoblinSheet.attack;
+        final t = (1.0 - (_stateTimer / _strikeDurationSeconds)).clamp(
+          0.0,
+          0.999,
+        );
+        frame = 5 + (t * 7.0).floor().clamp(0, 6);
+        lunge = 7.0 * (1.0 - t);
+      case _MonsterState.cooldown:
+        if (_hitReactTimer > 0.0) {
+          sheet = GoblinSheet.hit;
+          final p = (1.0 - (_hitReactTimer / _hitReactDurationSeconds)).clamp(
+            0.0,
+            0.999,
+          );
+          frame = (p * _goblinFrameCount).floor().clamp(
+            0,
+            _goblinFrameCount - 1,
+          );
+        } else {
+          sheet = GoblinSheet.idle;
+          frame = ((_animClock * 9.0).floor()) % _goblinFrameCount;
+        }
+    }
+
+    final src = ui.Rect.fromLTWH(
+      frame * 128.0,
+      _facing.spriteRow * 128.0,
+      128.0,
+      128.0,
+    );
+    final ox = math.cos(_attackAngle) * lunge;
+    final oy = math.sin(_attackAngle) * lunge;
+    const drawSize = 118.0;
+    final dst = ui.Rect.fromLTWH(
+      -drawSize * 0.5 + ox,
+      -drawSize * 0.72 + oy,
+      drawSize,
+      drawSize,
+    );
+    canvas.drawImageRect(sprites.goblinImage(sheet), src, dst, spritePaint);
   }
 
   void _renderMeleeOgre(ui.Canvas canvas, ui.Paint spritePaint) {

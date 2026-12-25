@@ -4145,5 +4145,109 @@ void main() {
         expect(game.activeMonsters.length, 5);
       },
     );
+
+    test(
+      'Melee Yellow Goblin tracks 8-direction facing, renders walk/attack/hit/death cleanly, fires onKilled immediately, and plays death animation',
+      () async {
+        final rec = ui.PictureRecorder();
+        final imgCanvas = ui.Canvas(rec);
+        imgCanvas.drawRect(
+          const ui.Rect.fromLTWH(0, 0, 1536, 1024),
+          ui.Paint()..color = const ui.Color(0xFFFACC15),
+        );
+        final sheetImg = await rec.endRecording().toImage(1536, 1024);
+
+        final bank = SpriteBank(Images());
+        for (final sheet in GoblinSheet.values) {
+          bank.setGoblinImageForTest(sheet, sheetImg);
+        }
+        bank.hitSparkSheet = sheetImg;
+        bank.explosionSheet = sheetImg;
+        expect(bank.hasGoblinSprites, isTrue);
+
+        final cfg = GameConfig.defaults();
+        final arena = RoomArena(
+          roomType: RoomType.battle,
+          arenaWidth: 2200,
+          arenaHeight: 1500,
+          sprites: bank,
+          obstacles: const [],
+          visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+        );
+
+        var heroPos = Vector2(500, 300); // North of goblin -> should face North
+        var killCount = 0;
+        final goblin = EnemyMonster(
+          archetype: MonsterArchetype.melee,
+          spawnPos: Vector2(500, 480),
+          sprites: bank,
+          arena: arena,
+          visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+          configGetter: () => cfg,
+          cameraWidthGetter: () => 1280.0,
+          heroPosGetter: () => heroPos,
+          heroRadiusGetter: () => 20.0,
+          siblingsGetter: () => const [],
+          onDamageHero: (_) {},
+          onKilled: (_) => killCount += 1,
+          hpMultiplier: 1.0,
+          damageMultiplier: 1.0,
+          speedMultiplier: 1.0,
+          tierNumber: 1,
+        );
+
+        final drawRec = ui.PictureRecorder();
+        final drawCanvas = ui.Canvas(drawRec);
+
+        // Chasing North -> faces North & renders cleanly
+        goblin.update(0.05);
+        expect(goblin.facing, Direction8.north);
+        expect(() => goblin.render(drawCanvas), returnsNormally);
+
+        // Move hero South-East -> goblin updates facing to SouthEast, takes hit -> hit-react renders cleanly
+        heroPos = Vector2(530, 510);
+        goblin.receiveAttackHit(
+          swingId: 1,
+          damage: 25.0,
+          stunSeconds: 0.0,
+          knockbackVector: Vector2.zero(),
+          isSpecial: false,
+        );
+        goblin.update(0.05);
+        expect(goblin.facing, Direction8.southEast);
+        expect(() => goblin.render(drawCanvas), returnsNormally);
+
+        // Step through windup + striking attack animation
+        for (var i = 0; i < 16; i++) {
+          goblin.update(0.05);
+          expect(() => goblin.render(drawCanvas), returnsNormally);
+        }
+
+        // Lethal hit -> onKilled fires immediately, isTargetAlive becomes false, death anim plays!
+        goblin.receiveAttackHit(
+          swingId: 2,
+          damage: 500.0,
+          stunSeconds: 0.0,
+          knockbackVector: Vector2.zero(),
+          isSpecial: true,
+        );
+        expect(killCount, 1);
+        expect(goblin.isTargetAlive, isFalse);
+        expect(goblin.isPlayingDeathAnimation, isTrue);
+
+        // Step through death animation + corpse fade cleanly
+        for (var i = 0; i < 16; i++) {
+          goblin.update(0.05);
+          expect(() => goblin.render(drawCanvas), returnsNormally);
+        }
+        // Finish full death + corpse hold (total 1.25s) -> animation finishes cleanly
+        for (var i = 0; i < 15; i++) {
+          goblin.update(0.05);
+        }
+        expect(goblin.isPlayingDeathAnimation, isFalse);
+
+        drawRec.endRecording().dispose();
+      },
+    );
   });
 }

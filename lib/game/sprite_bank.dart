@@ -23,14 +23,33 @@ enum KnightSheet {
   final String assetPath;
 }
 
+enum GoblinSheet {
+  idle('monsters/yellow_goblin/Idle.png'),
+  walk('monsters/yellow_goblin/Walk.png'),
+  run('monsters/yellow_goblin/Run.png'),
+  attack('monsters/yellow_goblin/Attack.png'),
+  hit('monsters/yellow_goblin/Hit.png'),
+  death('monsters/yellow_goblin/Death.png');
+
+  const GoblinSheet(this.assetPath);
+  final String assetPath;
+}
+
 class SpriteBank {
   SpriteBank(this._images);
 
   final Images _images;
 
   final Map<KnightSheet, ui.Image> _knightImages = {};
+  final Map<GoblinSheet, ui.Image> _goblinImages = {};
   bool _isLoaded = false;
   bool get isLoaded => _isLoaded;
+  bool get hasGoblinSprites =>
+      _goblinImages.length == GoblinSheet.values.length;
+  ui.Image goblinImage(GoblinSheet sheet) => _goblinImages[sheet]!;
+  void setGoblinImageForTest(GoblinSheet sheet, ui.Image image) {
+    _goblinImages[sheet] = image;
+  }
   late final ui.Image stoneGround;
   late final ui.Image grass;
   late final ui.Image wall;
@@ -74,6 +93,9 @@ class SpriteBank {
   Future<void> loadAll() async {
     for (final sheet in KnightSheet.values) {
       _knightImages[sheet] = await _images.load(sheet.assetPath);
+    }
+    for (final sheet in GoblinSheet.values) {
+      _goblinImages[sheet] = await _images.load(sheet.assetPath);
     }
     stoneGround = await _images.load('env/stone_ground.png');
     grass = await _images.load('env/grass.png');
