@@ -35,6 +35,18 @@ enum GoblinSheet {
   final String assetPath;
 }
 
+enum GoblinThrowerSheet {
+  idle('monsters/goblin_thrower/Idle.png'),
+  walk('monsters/goblin_thrower/Walk.png'),
+  run('monsters/goblin_thrower/Run.png'),
+  attack('monsters/goblin_thrower/Attack.png'),
+  hit('monsters/goblin_thrower/Hit.png'),
+  death('monsters/goblin_thrower/Death.png');
+
+  const GoblinThrowerSheet(this.assetPath);
+  final String assetPath;
+}
+
 class SpriteBank {
   SpriteBank(this._images);
 
@@ -42,6 +54,7 @@ class SpriteBank {
 
   final Map<KnightSheet, ui.Image> _knightImages = {};
   final Map<GoblinSheet, ui.Image> _goblinImages = {};
+  final Map<GoblinThrowerSheet, ui.Image> _goblinThrowerImages = {};
   bool _isLoaded = false;
   bool get isLoaded => _isLoaded;
   bool get hasGoblinSprites =>
@@ -49,6 +62,14 @@ class SpriteBank {
   ui.Image goblinImage(GoblinSheet sheet) => _goblinImages[sheet]!;
   void setGoblinImageForTest(GoblinSheet sheet, ui.Image image) {
     _goblinImages[sheet] = image;
+  }
+
+  bool get hasGoblinThrowerSprites =>
+      _goblinThrowerImages.length == GoblinThrowerSheet.values.length;
+  ui.Image goblinThrowerImage(GoblinThrowerSheet sheet) =>
+      _goblinThrowerImages[sheet]!;
+  void setGoblinThrowerImageForTest(GoblinThrowerSheet sheet, ui.Image image) {
+    _goblinThrowerImages[sheet] = image;
   }
   late final ui.Image stoneGround;
   late final ui.Image grass;
@@ -96,6 +117,9 @@ class SpriteBank {
     }
     for (final sheet in GoblinSheet.values) {
       _goblinImages[sheet] = await _images.load(sheet.assetPath);
+    }
+    for (final sheet in GoblinThrowerSheet.values) {
+      _goblinThrowerImages[sheet] = await _images.load(sheet.assetPath);
     }
     stoneGround = await _images.load('env/stone_ground.png');
     grass = await _images.load('env/grass.png');

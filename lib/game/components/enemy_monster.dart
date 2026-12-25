@@ -13,7 +13,7 @@ import 'vfx_components.dart';
 
 enum MonsterArchetype { melee, ranged }
 
-enum _MonsterState { chasing, windup, striking, cooldown }
+enum _MonsterState { chasing, retreating, windup, striking, cooldown }
 
 class EnemyMonster extends CombatTarget {
   EnemyMonster({
@@ -73,6 +73,8 @@ class EnemyMonster extends CombatTarget {
 
   _MonsterState _state = _MonsterState.chasing;
   double _stateTimer = 0.0;
+  double _retreatElapsed = 0.0;
+  double _retreatCooldown = 0.0;
   double _stunTimer = 0.0;
   double _hitFlashTimer = 0.0;
   double _hitReactTimer = 0.0;
@@ -82,6 +84,7 @@ class EnemyMonster extends CombatTarget {
   double _attackAngle = 0.0;
 
   bool get isPlayingDeathAnimation => _playingDeathAnim;
+  bool get isRetreating => _state == _MonsterState.retreating;
   Direction8 get facing => _facing;
 
   // Fire Chain & continuous fire DoT state
@@ -417,8 +420,12 @@ class EnemyMonster extends CombatTarget {
     _stunTimer = 0.0;
     onKilled(this);
 
-    if (archetype == MonsterArchetype.melee && sprites.hasGoblinSprites) {
-      // Play the full 8-direction Goblin face-plant death animation & brief corpse fade!
+    final bool hasDeathSheet =
+        (archetype == MonsterArchetype.melee && sprites.hasGoblinSprites) ||
+        (archetype == MonsterArchetype.ranged &&
+            sprites.hasGoblinThrowerSprites);
+    if (hasDeathSheet) {
+      // Play the full 8-direction Goblin death animation & brief corpse fade!
       _playingDeathAnim = true;
       _deathElapsed = 0.0;
       priority = position.y.round() - 500;
@@ -459,6 +466,9 @@ class EnemyMonster extends CombatTarget {
     }
     if (_hitReactTimer > 0) {
       _hitReactTimer = math.max(0.0, _hitReactTimer - dt);
+    }
+    if (_retreatCooldown > 0) {
+      _retreatCooldown = math.max(0.0, _retreatCooldown - dt);
     }
     if (_burnVisualTimer > 0) {
       _burnVisualTimer = math.max(0.0, _burnVisualTimer - dt);
@@ -518,7 +528,8 @@ class EnemyMonster extends CombatTarget {
     final toHeroX = heroPos.x - position.x;
     final toHeroY = heroPos.y - position.y;
     final distToHero = math.sqrt(toHeroX * toHeroX + toHeroY * toHeroY);
-    if (_state != _MonsterState.striking) {
+    if (_state != _MonsterState.striking &&
+        _state != _MonsterState.retreating) {
       if (toHeroX.abs() > 2.0) {
         _facingLeft = toHeroX < 0;
       }
@@ -528,10 +539,20 @@ class EnemyMonster extends CombatTarget {
     }
 
     final atkRange = _effectiveAttackRange;
+    final rCfg = configGetter().battleRoom.rangedMonster;
+    final retreatTriggerDist = atkRange * rCfg.retreatTriggerFraction;
+    final safeThrowDist = atkRange * 0.80;
 
     switch (_state) {
       case _MonsterState.chasing:
-        if (distToHero <= atkRange) {
+        if (archetype == MonsterArchetype.ranged &&
+            !cannotMove &&
+            _retreatCooldown <= 0.0 &&
+            rCfg.retreatTriggerFraction > 0.0 &&
+            distToHero < retreatTriggerDist) {
+          _state = _MonsterState.retreating;
+          _retreatElapsed = 0.0;
+        } else if (distToHero <= atkRange) {
           _state = _MonsterState.windup;
           _stateTimer = _windupDuration;
           _attackAngle = math.atan2(toHeroY, toHeroX);
@@ -539,18 +560,55 @@ class EnemyMonster extends CombatTarget {
           _moveTowardHero(toHeroX, toHeroY, distToHero, dt);
         }
 
+      case _MonsterState.retreating:
+        if (cannotMove) {
+          _retreatCooldown = 1.2;
+          _state = distToHero <= atkRange
+              ? _MonsterState.windup
+              : _MonsterState.chasing;
+          if (_state == _MonsterState.windup) {
+            _stateTimer = _windupDuration;
+            _attackAngle = math.atan2(toHeroY, toHeroX);
+          }
+          break;
+        }
+        _retreatElapsed += dt;
+        final movedDist = _retreatFromHero(
+          toHeroX,
+          toHeroY,
+          distToHero,
+          dt,
+          speedMult: rCfg.retreatSpeedMultiplier,
+        );
+        final expectedStep =
+            _effectiveMoveSpeed * rCfg.retreatSpeedMultiplier * dt;
+        final pinnedOnWall = expectedStep > 0.5 && movedDist < expectedStep * 0.35;
+        final newDistToHero = position.distanceTo(heroPos);
+        if (newDistToHero >= safeThrowDist ||
+            _retreatElapsed >= rCfg.retreatMaxSeconds ||
+            pinnedOnWall) {
+          _retreatCooldown = 1.6;
+          _attackAngle = math.atan2(
+            heroPos.y - position.y,
+            heroPos.x - position.x,
+          );
+          _facing = Direction8.fromAngle(_attackAngle);
+          _facingLeft = (heroPos.x - position.x) < 0;
+          if (newDistToHero <= atkRange) {
+            _state = _MonsterState.windup;
+            _stateTimer = _windupDuration;
+          } else {
+            _state = _MonsterState.chasing;
+          }
+        }
+
       case _MonsterState.windup:
         _attackAngle = math.atan2(toHeroY, toHeroX);
         _stateTimer -= attackDt;
         if (_stateTimer <= 0) {
           _executeAttack(heroPos, distToHero);
-          if (archetype == MonsterArchetype.melee) {
-            _state = _MonsterState.striking;
-            _stateTimer = _strikeDurationSeconds;
-          } else {
-            _state = _MonsterState.cooldown;
-            _stateTimer = _cooldownDuration;
-          }
+          _state = _MonsterState.striking;
+          _stateTimer = _strikeDurationSeconds;
         }
 
       case _MonsterState.striking:
@@ -565,19 +623,14 @@ class EnemyMonster extends CombatTarget {
 
       case _MonsterState.cooldown:
         _stateTimer -= attackDt;
-        if (!cannotMove &&
-            archetype == MonsterArchetype.ranged &&
-            distToHero < atkRange * 0.45) {
-          final inv = distToHero > 0.01 ? 1.0 / distToHero : 0.0;
-          final awayX = distToHero > 0.01 ? -toHeroX * inv : 1.0;
-          final awayY = distToHero > 0.01 ? -toHeroY * inv : 0.0;
-          final step = _effectiveMoveSpeed * 0.45 * dt;
-          final desired = Vector2(
-            position.x + awayX * step,
-            position.y + awayY * step,
-          );
-          position.setFrom(arena.resolveMovement(desired, bodyRadius));
-          _syncPriority();
+        if (archetype == MonsterArchetype.ranged &&
+            !cannotMove &&
+            _retreatCooldown <= 0.0 &&
+            rCfg.retreatTriggerFraction > 0.0 &&
+            distToHero < retreatTriggerDist) {
+          _state = _MonsterState.retreating;
+          _retreatElapsed = 0.0;
+          break;
         }
         if (_stateTimer <= 0) {
           _state = _MonsterState.chasing;
@@ -629,6 +682,50 @@ class EnemyMonster extends CombatTarget {
     _syncPriority();
   }
 
+  /// Sprints away from a too-close hero while gently sliding away from arena edges.
+  /// Returns the actual distance moved so the caller can detect being cornered.
+  double _retreatFromHero(
+    double toHeroX,
+    double toHeroY,
+    double distToHero,
+    double dt, {
+    required double speedMult,
+  }) {
+    final inv = distToHero > 0.01 ? 1.0 / distToHero : 0.0;
+    var awayX = distToHero > 0.01 ? -toHeroX * inv : 1.0;
+    var awayY = distToHero > 0.01 ? -toHeroY * inv : 0.0;
+
+    // Gentle inward nudge near arena walls so retreating goblins strafe along walls
+    final bounds = arena.walkableBounds;
+    const edgeMargin = 110.0;
+    if (position.x < bounds.left + edgeMargin) awayX += 0.65;
+    if (position.x > bounds.right - edgeMargin) awayX -= 0.65;
+    if (position.y < bounds.top + edgeMargin) awayY += 0.65;
+    if (position.y > bounds.bottom - edgeMargin) awayY -= 0.65;
+
+    final lenSq = awayX * awayX + awayY * awayY;
+    if (lenSq > 0.0001) {
+      final invLen = 1.0 / math.sqrt(lenSq);
+      awayX *= invLen;
+      awayY *= invLen;
+    }
+
+    final awayAngle = math.atan2(awayY, awayX);
+    _facing = Direction8.fromAngle(awayAngle);
+    _facingLeft = awayX < 0;
+
+    final prevX = position.x;
+    final prevY = position.y;
+    final step = _effectiveMoveSpeed * speedMult * dt;
+    final desired = Vector2(prevX + awayX * step, prevY + awayY * step);
+    position.setFrom(arena.resolveMovement(desired, bodyRadius));
+    _syncPriority();
+    return math.sqrt(
+      (position.x - prevX) * (position.x - prevX) +
+          (position.y - prevY) * (position.y - prevY),
+    );
+  }
+
   void _executeAttack(Vector2 heroPos, double distToHero) {
     if (archetype == MonsterArchetype.melee) {
       final reach = _effectiveAttackRange + heroRadiusGetter() + 14.0;
@@ -650,6 +747,8 @@ class EnemyMonster extends CombatTarget {
       final rCfg = configGetter().battleRoom.rangedMonster;
       final dir = heroPos - position;
       if (dir.length2 < 0.001) dir.setValues(1, 0);
+      final maxStoneRange =
+          cameraWidthGetter() * rCfg.projectileMaxRangeScreenFraction;
       parent?.add(
         EnemyProjectile(
           origin: position.clone(),
@@ -657,6 +756,7 @@ class EnemyMonster extends CombatTarget {
           speed: rCfg.projectileSpeed,
           damage: _effectiveDamage,
           radius: rCfg.projectileRadius,
+          maxRange: maxStoneRange,
           sprites: sprites,
           arena: arena,
           heroPosGetter: heroPosGetter,
@@ -681,7 +781,14 @@ class EnemyMonster extends CombatTarget {
 
     // While playing death animation, render only the fading shadow + dying goblin corpse!
     if (_dead) {
-      if (!_playingDeathAnim || !sprites.hasGoblinSprites) return;
+      final ui.Image? deathImg =
+          (archetype == MonsterArchetype.melee && sprites.hasGoblinSprites)
+          ? sprites.goblinImage(GoblinSheet.death)
+          : (archetype == MonsterArchetype.ranged &&
+                sprites.hasGoblinThrowerSprites)
+          ? sprites.goblinThrowerImage(GoblinThrowerSheet.death)
+          : null;
+      if (!_playingDeathAnim || deathImg == null) return;
       final totalDeath = _deathAnimDurationSeconds + _deathCorpseHoldSeconds;
       final fadeStart = _deathAnimDurationSeconds + _deathCorpseHoldSeconds * 0.25;
       final alpha = _deathElapsed <= fadeStart
@@ -721,12 +828,7 @@ class EnemyMonster extends CombatTarget {
         drawSize,
       );
       _deathFadePaint.color = ui.Color.fromRGBO(255, 255, 255, alpha);
-      canvas.drawImageRect(
-        sprites.goblinImage(GoblinSheet.death),
-        src,
-        dst,
-        _deathFadePaint,
-      );
+      canvas.drawImageRect(deathImg, src, dst, _deathFadePaint);
       return;
     }
 
@@ -802,7 +904,11 @@ class EnemyMonster extends CombatTarget {
         _renderMeleeOgre(canvas, spritePaint);
       }
     } else {
-      _renderRangedWitch(canvas, spritePaint);
+      if (sprites.hasGoblinThrowerSprites) {
+        _renderRangedGoblinThrower(canvas, spritePaint);
+      } else {
+        _renderRangedWitch(canvas, spritePaint);
+      }
     }
 
     // Burning flame overlay on monster when taking fire DoT or chained
@@ -881,6 +987,9 @@ class EnemyMonster extends CombatTarget {
     double lunge = 0.0;
 
     switch (_state) {
+      case _MonsterState.retreating:
+        sheet = GoblinSheet.run;
+        frame = ((_animClock * 16.0).floor()) % _goblinFrameCount;
       case _MonsterState.chasing:
         if (_hitReactTimer > 0.0) {
           sheet = GoblinSheet.hit;
@@ -949,6 +1058,88 @@ class EnemyMonster extends CombatTarget {
     canvas.drawImageRect(sprites.goblinImage(sheet), src, dst, spritePaint);
   }
 
+  void _renderRangedGoblinThrower(ui.Canvas canvas, ui.Paint spritePaint) {
+    final GoblinThrowerSheet sheet;
+    final int frame;
+    double lunge = 0.0;
+
+    switch (_state) {
+      case _MonsterState.retreating:
+        sheet = GoblinThrowerSheet.run;
+        frame = ((_animClock * 16.0).floor()) % _goblinFrameCount;
+      case _MonsterState.chasing:
+        if (_hitReactTimer > 0.0) {
+          sheet = GoblinThrowerSheet.hit;
+          final p = (1.0 - (_hitReactTimer / _hitReactDurationSeconds)).clamp(
+            0.0,
+            0.999,
+          );
+          frame = (p * _goblinFrameCount).floor().clamp(
+            0,
+            _goblinFrameCount - 1,
+          );
+        } else if (speedMultiplier > 1.25) {
+          sheet = GoblinThrowerSheet.run;
+          frame = ((_animClock * 15.0).floor()) % _goblinFrameCount;
+        } else {
+          sheet = GoblinThrowerSheet.walk;
+          frame = ((_animClock * 12.0).floor()) % _goblinFrameCount;
+        }
+      case _MonsterState.windup:
+        // Frames 0..6: dip gloved right hand into hip bag -> raise stone high behind shoulder!
+        sheet = GoblinThrowerSheet.attack;
+        final p = (1.0 - (_stateTimer / _windupDuration)).clamp(0.0, 0.999);
+        frame = (p * 7.0).floor().clamp(0, 6);
+        lunge = -2.5 * p;
+      case _MonsterState.striking:
+        // Frames 7..11: explosive forward stone release & follow-through!
+        sheet = GoblinThrowerSheet.attack;
+        final t = (1.0 - (_stateTimer / _strikeDurationSeconds)).clamp(
+          0.0,
+          0.999,
+        );
+        frame = 7 + (t * 5.0).floor().clamp(0, 4);
+        lunge = 5.0 * (1.0 - t);
+      case _MonsterState.cooldown:
+        if (_hitReactTimer > 0.0) {
+          sheet = GoblinThrowerSheet.hit;
+          final p = (1.0 - (_hitReactTimer / _hitReactDurationSeconds)).clamp(
+            0.0,
+            0.999,
+          );
+          frame = (p * _goblinFrameCount).floor().clamp(
+            0,
+            _goblinFrameCount - 1,
+          );
+        } else {
+          sheet = GoblinThrowerSheet.idle;
+          frame = ((_animClock * 9.0).floor()) % _goblinFrameCount;
+        }
+    }
+
+    final src = ui.Rect.fromLTWH(
+      frame * 128.0,
+      _facing.spriteRow * 128.0,
+      128.0,
+      128.0,
+    );
+    final ox = math.cos(_attackAngle) * lunge;
+    final oy = math.sin(_attackAngle) * lunge;
+    const drawSize = 114.0;
+    final dst = ui.Rect.fromLTWH(
+      -drawSize * 0.5 + ox,
+      -drawSize * 0.72 + oy,
+      drawSize,
+      drawSize,
+    );
+    canvas.drawImageRect(
+      sprites.goblinThrowerImage(sheet),
+      src,
+      dst,
+      spritePaint,
+    );
+  }
+
   void _renderMeleeOgre(ui.Canvas canvas, ui.Paint spritePaint) {
     // Ogre sprites face LEFT natively (club swings toward -X).
     // Flip horizontally when facing RIGHT toward the hero!
@@ -957,6 +1148,7 @@ class EnemyMonster extends CombatTarget {
     double lungeOffset = 0.0;
 
     switch (_state) {
+      case _MonsterState.retreating:
       case _MonsterState.chasing:
         sheet = sprites.ogreWalkSheet;
         frame = ((_animClock * 9.0).floor()) % 6;

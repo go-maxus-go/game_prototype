@@ -263,13 +263,17 @@ battleRoom:
   rangedMonster:
     maxHp: 65.0
     damage: 15.0
-    moveSpeed: 105.0
-    # 0.5 = half screen (camera width) firing distance
-    attackRangeScreenFraction: 0.50
+    moveSpeed: 115.0
+    # 0.32 = 32% of screen width throwing distance (comes closer before throwing stones)
+    attackRangeScreenFraction: 0.32
     attackWindupSeconds: 0.50
-    attackCooldownSeconds: 1.75
-    projectileSpeed: 310.0
-    projectileRadius: 11.0
+    attackCooldownSeconds: 1.65
+    projectileSpeed: 560.0
+    projectileRadius: 10.0
+    projectileMaxRangeScreenFraction: 0.36
+    retreatTriggerFraction: 0.45
+    retreatSpeedMultiplier: 1.25
+    retreatMaxSeconds: 1.20
 
 abilities:
   maxEnergy: 100.0

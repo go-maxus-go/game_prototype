@@ -1558,14 +1558,75 @@ class _TrainingConfigPanelState extends State<TrainingConfigPanel>
               valueText:
                   '${(cfg.battleRoom.rangedMonster.attackRangeScreenFraction * 100).round()}% screen',
               value: cfg.battleRoom.rangedMonster.attackRangeScreenFraction
-                  .clamp(0.2, 1.0),
-              min: 0.2,
+                  .clamp(0.15, 1.0),
+              min: 0.15,
               max: 1.0,
               onChanged: (v) => _emitSliderConfig(
                 cfg.copyWith(
                   battleRoom: cfg.battleRoom.copyWith(
                     rangedMonster: cfg.battleRoom.rangedMonster.copyWith(
                       attackRangeScreenFraction: v,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Stone Max Travel Range (Screen Fraction)',
+              valueText:
+                  '${(cfg.battleRoom.rangedMonster.projectileMaxRangeScreenFraction * 100).round()}% screen',
+              value: cfg
+                  .battleRoom
+                  .rangedMonster
+                  .projectileMaxRangeScreenFraction
+                  .clamp(0.15, 1.2),
+              min: 0.15,
+              max: 1.2,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(
+                    rangedMonster: cfg.battleRoom.rangedMonster.copyWith(
+                      projectileMaxRangeScreenFraction: v,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Stone Projectile Speed',
+              valueText:
+                  '${cfg.battleRoom.rangedMonster.projectileSpeed.round()} px/s',
+              value: cfg.battleRoom.rangedMonster.projectileSpeed.clamp(
+                150.0,
+                1200.0,
+              ),
+              min: 150.0,
+              max: 1200.0,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(
+                    rangedMonster: cfg.battleRoom.rangedMonster.copyWith(
+                      projectileSpeed: v.roundToDouble(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _sliderRow(
+              label: 'Ranged Retreat Trigger (% of Throw Range)',
+              valueText:
+                  '${(cfg.battleRoom.rangedMonster.retreatTriggerFraction * 100).round()}%',
+              value: cfg.battleRoom.rangedMonster.retreatTriggerFraction.clamp(
+                0.0,
+                0.85,
+              ),
+              min: 0.0,
+              max: 0.85,
+              onChanged: (v) => _emitSliderConfig(
+                cfg.copyWith(
+                  battleRoom: cfg.battleRoom.copyWith(
+                    rangedMonster: cfg.battleRoom.rangedMonster.copyWith(
+                      retreatTriggerFraction: v,
                     ),
                   ),
                 ),

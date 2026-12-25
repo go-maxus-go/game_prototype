@@ -4031,6 +4031,9 @@ void main() {
           'Drop Split (Heal / Energy)',
           'Health Drop Heal (% Max HP)',
           'Energy Drop Restore (% Max Energy)',
+          'Stone Max Travel Range (Screen Fraction)',
+          'Stone Projectile Speed',
+          'Ranged Retreat Trigger (% of Throw Range)',
         ]) {
           await tester.scrollUntilVisible(
             find.text(label),
@@ -4245,6 +4248,147 @@ void main() {
           goblin.update(0.05);
         }
         expect(goblin.isPlayingDeathAnimation, isFalse);
+
+        drawRec.endRecording().dispose();
+      },
+    );
+
+    test(
+      'Ranged Goblin Rock-Thrower approaches to shorter throw range, sprints away when hero gets too close, throws fast shorter-range stones, and plays 8-direction death animation',
+      () async {
+        final cfg = GameConfig.defaults();
+        expect(cfg.battleRoom.rangedMonster.attackRangeScreenFraction, closeTo(0.32, 1e-6));
+        expect(cfg.battleRoom.rangedMonster.projectileSpeed, closeTo(560.0, 1e-6));
+        expect(cfg.battleRoom.rangedMonster.projectileMaxRangeScreenFraction, closeTo(0.36, 1e-6));
+        expect(cfg.battleRoom.rangedMonster.retreatTriggerFraction, closeTo(0.45, 1e-6));
+
+        // YAML round-trip for new ranged stone-thrower params
+        final reparsed = GameConfig.fromYamlString(cfg.toYamlString());
+        expect(reparsed.battleRoom.rangedMonster.projectileSpeed, closeTo(560.0, 1e-6));
+        expect(
+          reparsed.battleRoom.rangedMonster.projectileMaxRangeScreenFraction,
+          closeTo(0.36, 1e-6),
+        );
+        expect(
+          reparsed.battleRoom.rangedMonster.retreatTriggerFraction,
+          closeTo(0.45, 1e-6),
+        );
+        expect(
+          reparsed.battleRoom.rangedMonster.retreatSpeedMultiplier,
+          closeTo(1.25, 1e-6),
+        );
+        expect(
+          reparsed.battleRoom.rangedMonster.retreatMaxSeconds,
+          closeTo(1.20, 1e-6),
+        );
+
+        final rec = ui.PictureRecorder();
+        final imgCanvas = ui.Canvas(rec);
+        imgCanvas.drawRect(
+          const ui.Rect.fromLTWH(0, 0, 1536, 1024),
+          ui.Paint()..color = const ui.Color(0xFFFACC15),
+        );
+        final sheetImg = await rec.endRecording().toImage(1536, 1024);
+
+        final bank = SpriteBank(Images());
+        for (final sheet in GoblinThrowerSheet.values) {
+          bank.setGoblinThrowerImageForTest(sheet, sheetImg);
+        }
+        bank.hitSparkSheet = sheetImg;
+        bank.explosionSheet = sheetImg;
+        expect(bank.hasGoblinThrowerSprites, isTrue);
+
+        final arena = RoomArena(
+          roomType: RoomType.battle,
+          arenaWidth: 2200,
+          arenaHeight: 1500,
+          sprites: bank,
+          obstacles: const [],
+          visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+        );
+
+        // 1. Stone projectile travels fast (560 px/s), renders spinning arc cleanly, and expires at maxRange!
+        final stone = EnemyProjectile(
+          origin: Vector2(500, 500),
+          direction: Vector2(1, 0),
+          speed: cfg.battleRoom.rangedMonster.projectileSpeed,
+          damage: 15.0,
+          radius: 10.0,
+          maxRange: 1280.0 * cfg.battleRoom.rangedMonster.projectileMaxRangeScreenFraction,
+          sprites: bank,
+          arena: arena,
+          heroPosGetter: () => Vector2(1500, 500),
+          heroRadiusGetter: () => 20.0,
+          onHitHero: (_) {},
+        );
+        final drawRec = ui.PictureRecorder();
+        final drawCanvas = ui.Canvas(drawRec);
+        stone.update(0.25); // 140px traveled
+        expect(stone.isExpired, isFalse);
+        expect(stone.traveledDistance, closeTo(140.0, 1.0));
+        expect(() => stone.render(drawCanvas), returnsNormally);
+        // Travel past maxRange (~460.8 px) -> expires cleanly!
+        stone.update(0.70);
+        expect(stone.isExpired, isTrue);
+
+        // 2. Rock-Thrower starts far (600 px > 410 px throw range) -> walks closer to hero!
+        var heroPos = Vector2(500, 500);
+        var killCount = 0;
+        final thrower = EnemyMonster(
+          archetype: MonsterArchetype.ranged,
+          spawnPos: Vector2(1100, 500),
+          sprites: bank,
+          arena: arena,
+          visibleRectGetter: () => const ui.Rect.fromLTWH(0, 0, 1280, 720),
+          configGetter: () => cfg,
+          cameraWidthGetter: () => 1280.0,
+          heroPosGetter: () => heroPos,
+          heroRadiusGetter: () => 20.0,
+          siblingsGetter: () => const [],
+          onDamageHero: (_) {},
+          onKilled: (_) => killCount += 1,
+          hpMultiplier: 1.0,
+          damageMultiplier: 1.0,
+          speedMultiplier: 1.0,
+          tierNumber: 1,
+        );
+        thrower.update(0.20);
+        expect(thrower.position.x, lessThan(1100.0)); // walked closer!
+        expect(thrower.isRetreating, isFalse);
+        expect(() => thrower.render(drawCanvas), returnsNormally);
+
+        // 3. Hero rushes right up next to thrower (100 px < ~184 px retreat threshold) -> sprints away!
+        heroPos = Vector2(thrower.position.x - 100.0, thrower.position.y);
+        final xBeforeRetreat = thrower.position.x;
+        thrower.update(0.05);
+        expect(thrower.isRetreating, isTrue);
+        for (var i = 0; i < 10; i++) {
+          thrower.update(0.05);
+          expect(() => thrower.render(drawCanvas), returnsNormally);
+        }
+        expect(thrower.position.x, greaterThan(xBeforeRetreat + 50.0)); // sprinted East away!
+
+        // Keep running until retreat timeout (1.2s) -> exits retreat & turns to throw!
+        for (var i = 0; i < 20 && thrower.isRetreating; i++) {
+          thrower.update(0.05);
+        }
+        expect(thrower.isRetreating, isFalse);
+
+        // 4. Lethal hit triggers 8-direction rock-thrower death animation cleanly!
+        thrower.receiveAttackHit(
+          swingId: 1,
+          damage: 500.0,
+          stunSeconds: 0.0,
+          knockbackVector: Vector2.zero(),
+          isSpecial: true,
+        );
+        expect(killCount, 1);
+        expect(thrower.isTargetAlive, isFalse);
+        expect(thrower.isPlayingDeathAnimation, isTrue);
+        for (var i = 0; i < 16; i++) {
+          thrower.update(0.05);
+          expect(() => thrower.render(drawCanvas), returnsNormally);
+        }
 
         drawRec.endRecording().dispose();
       },

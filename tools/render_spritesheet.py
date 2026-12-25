@@ -49,6 +49,7 @@ DEFAULT_CLIP_MAP = [
     ("Idle", "Idle"),
     ("Walk", "Walk"),
     ("Run", "Run"),
+    ("Throw", "Attack"),
     ("Attack", "Attack"),
     ("Hit", "Hit"),
     ("Dead", "Death"),
@@ -74,6 +75,7 @@ def parse_args():
     p.add_argument("--target-z", type=float, default=0.50, help="Camera look-at height in meters")
     p.add_argument("--clips", nargs="*", default=None, help="Optional subset of output clip names (e.g. Idle Walk Attack Death)")
     p.add_argument("--attach-goblin-club", action="store_true", help="Attach a stylized stick + tied stone club to RightHand")
+    p.add_argument("--attach-throw-stone", action="store_true", help="Attach a chunky gray thrown rock to RightHand during Attack grab/windup frames")
     p.add_argument("--hand-bone", default="mixamorig:RightHand", help="Bone name to attach weapon prop to")
     p.add_argument("--preview-only", action="store_true", help="Render only 1 clip (Attack) to quickly check framing")
     return p.parse_args(argv)
@@ -154,6 +156,33 @@ def create_goblin_stone_club(armature, hand_bone_name):
     club_root.location = (0.0, 0.0, 0.0)
     club_root.rotation_euler = (math.radians(95.0), math.radians(0.0), math.radians(85.0))
     return club_root
+
+
+def create_thrown_stone_prop(armature, hand_bone_name):
+    """Creates a chunky faceted gray rock parented to the throwing hand bone."""
+    bone = armature.data.bones.get(hand_bone_name)
+    if bone is None:
+        print(f"[warn] Bone {hand_bone_name!r} not found; skipping thrown stone.")
+        return None
+
+    stone_mat = make_principled_material("GoblinThrownStone", (0.14, 0.155, 0.175), roughness=0.88)
+    bpy.ops.mesh.primitive_ico_sphere_add(
+        subdivisions=1,
+        radius=0.115,
+        location=(0.0, 0.0, 0.0),
+    )
+    stone = bpy.context.active_object
+    stone.name = "GoblinThrownStoneProp"
+    stone.scale = (1.15, 0.92, 0.85)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    stone.data.materials.append(stone_mat)
+
+    stone.parent = armature
+    stone.parent_type = "BONE"
+    stone.parent_bone = hand_bone_name
+    stone.location = (0.0, 0.04, 0.0)
+    stone.hide_render = True
+    return stone
 
 
 def setup_scene_lighting_and_camera(args):
@@ -262,7 +291,7 @@ def resolve_actions_to_render(args):
     return chosen
 
 
-def render_clip_sheet(armature, out_name, action, args, tmp_dir):
+def render_clip_sheet(armature, out_name, action, args, tmp_dir, throw_stone=None):
     scene = bpy.context.scene
     if armature.animation_data is None:
         armature.animation_data_create()
@@ -289,6 +318,12 @@ def render_clip_sheet(armature, out_name, action, args, tmp_dir):
         armature.rotation_euler = (0.0, 0.0, math.radians(angle_deg))
 
         for col_idx, f_val in enumerate(frame_times):
+            if throw_stone is not None:
+                # Show rock in gloved hand from grab (frame ~30%) through windup up to release (~66%)!
+                norm_t = col_idx / max(1, num_frames - 1)
+                show_stone = (out_name == "Attack") and (0.26 <= norm_t <= 0.66)
+                throw_stone.hide_render = not show_stone
+
             f_int = int(math.floor(f_val))
             f_sub = f_val - f_int
             scene.frame_set(f_int, subframe=f_sub)
@@ -301,6 +336,9 @@ def render_clip_sheet(armature, out_name, action, args, tmp_dir):
                 sheet.paste(tile_img.convert("RGBA"), (col_idx * tile, row_idx * tile))
 
         print(f"  [{out_name}] Row {row_idx} ({dir_label}) done")
+
+    if throw_stone is not None:
+        throw_stone.hide_render = True
 
     os.makedirs(args.output_dir, exist_ok=True)
     out_path = os.path.join(args.output_dir, f"{out_name}.png")
@@ -333,6 +371,9 @@ def main():
 
     if args.attach_goblin_club:
         create_goblin_stone_club(armature, args.hand_bone)
+    throw_stone = None
+    if args.attach_throw_stone:
+        throw_stone = create_thrown_stone_prop(armature, args.hand_bone)
 
     setup_scene_lighting_and_camera(args)
     clips = resolve_actions_to_render(args)
@@ -342,7 +383,7 @@ def main():
     print(f"Rendering {len(clips)} clip(s) from {args.input} -> {args.output_dir}")
     with tempfile.TemporaryDirectory() as tmp_dir:
         for out_name, action in clips:
-            render_clip_sheet(armature, out_name, action, args, tmp_dir)
+            render_clip_sheet(armature, out_name, action, args, tmp_dir, throw_stone=throw_stone)
 
 
 if __name__ == "__main__":

@@ -814,6 +814,10 @@ class RangedMonsterConfig {
     required this.attackCooldownSeconds,
     required this.projectileSpeed,
     required this.projectileRadius,
+    this.projectileMaxRangeScreenFraction = 0.36,
+    this.retreatTriggerFraction = 0.45,
+    this.retreatSpeedMultiplier = 1.25,
+    this.retreatMaxSeconds = 1.20,
   });
 
   final double maxHp;
@@ -825,6 +829,18 @@ class RangedMonsterConfig {
   final double projectileSpeed;
   final double projectileRadius;
 
+  /// Maximum distance (as fraction of camera width) a thrown stone travels before dropping.
+  final double projectileMaxRangeScreenFraction;
+
+  /// Fraction of throw range below which the goblin sprints away to keep distance.
+  final double retreatTriggerFraction;
+
+  /// Speed multiplier while sprinting away from a close hero.
+  final double retreatSpeedMultiplier;
+
+  /// Max seconds of continuous retreat before turning to throw (prevents wall-sticking).
+  final double retreatMaxSeconds;
+
   RangedMonsterConfig copyWith({
     double? maxHp,
     double? damage,
@@ -834,6 +850,10 @@ class RangedMonsterConfig {
     double? attackCooldownSeconds,
     double? projectileSpeed,
     double? projectileRadius,
+    double? projectileMaxRangeScreenFraction,
+    double? retreatTriggerFraction,
+    double? retreatSpeedMultiplier,
+    double? retreatMaxSeconds,
   }) {
     return RangedMonsterConfig(
       maxHp: _clampMin(maxHp ?? this.maxHp, 1.0),
@@ -841,7 +861,7 @@ class RangedMonsterConfig {
       moveSpeed: _clampMin(moveSpeed ?? this.moveSpeed, 10.0),
       attackRangeScreenFraction:
           (attackRangeScreenFraction ?? this.attackRangeScreenFraction).clamp(
-            0.15,
+            0.12,
             1.5,
           ),
       attackWindupSeconds: _clampMin(
@@ -856,6 +876,24 @@ class RangedMonsterConfig {
       projectileRadius: _clampMin(
         projectileRadius ?? this.projectileRadius,
         3.0,
+      ),
+      projectileMaxRangeScreenFraction:
+          (projectileMaxRangeScreenFraction ??
+                  this.projectileMaxRangeScreenFraction)
+              .clamp(0.15, 2.0),
+      retreatTriggerFraction:
+          (retreatTriggerFraction ?? this.retreatTriggerFraction).clamp(
+            0.0,
+            0.90,
+          ),
+      retreatSpeedMultiplier:
+          (retreatSpeedMultiplier ?? this.retreatSpeedMultiplier).clamp(
+            0.5,
+            2.5,
+          ),
+      retreatMaxSeconds: (retreatMaxSeconds ?? this.retreatMaxSeconds).clamp(
+        0.2,
+        5.0,
       ),
     );
   }
@@ -873,7 +911,7 @@ class RangedMonsterConfig {
         map,
         'attackRangeScreenFraction',
         fallback.attackRangeScreenFraction,
-        min: 0.15,
+        min: 0.12,
         max: 1.5,
       ),
       attackWindupSeconds: _readDouble(
@@ -899,6 +937,34 @@ class RangedMonsterConfig {
         'projectileRadius',
         fallback.projectileRadius,
         min: 3.0,
+      ),
+      projectileMaxRangeScreenFraction: _readDouble(
+        map,
+        'projectileMaxRangeScreenFraction',
+        fallback.projectileMaxRangeScreenFraction,
+        min: 0.15,
+        max: 2.0,
+      ),
+      retreatTriggerFraction: _readDouble(
+        map,
+        'retreatTriggerFraction',
+        fallback.retreatTriggerFraction,
+        min: 0.0,
+        max: 0.90,
+      ),
+      retreatSpeedMultiplier: _readDouble(
+        map,
+        'retreatSpeedMultiplier',
+        fallback.retreatSpeedMultiplier,
+        min: 0.5,
+        max: 2.5,
+      ),
+      retreatMaxSeconds: _readDouble(
+        map,
+        'retreatMaxSeconds',
+        fallback.retreatMaxSeconds,
+        min: 0.2,
+        max: 5.0,
       ),
     );
   }
@@ -2676,12 +2742,16 @@ class GameConfig {
         rangedMonster: RangedMonsterConfig(
           maxHp: 65.0,
           damage: 15.0,
-          moveSpeed: 105.0,
-          attackRangeScreenFraction: 0.50,
+          moveSpeed: 115.0,
+          attackRangeScreenFraction: 0.32,
           attackWindupSeconds: 0.50,
-          attackCooldownSeconds: 1.75,
-          projectileSpeed: 310.0,
-          projectileRadius: 11.0,
+          attackCooldownSeconds: 1.65,
+          projectileSpeed: 560.0,
+          projectileRadius: 10.0,
+          projectileMaxRangeScreenFraction: 0.36,
+          retreatTriggerFraction: 0.45,
+          retreatSpeedMultiplier: 1.25,
+          retreatMaxSeconds: 1.20,
         ),
       ),
     );
@@ -2830,6 +2900,10 @@ battleRoom:
     attackCooldownSeconds: ${_fmt(battleRoom.rangedMonster.attackCooldownSeconds)}
     projectileSpeed: ${_fmt(battleRoom.rangedMonster.projectileSpeed)}
     projectileRadius: ${_fmt(battleRoom.rangedMonster.projectileRadius)}
+    projectileMaxRangeScreenFraction: ${_fmt(battleRoom.rangedMonster.projectileMaxRangeScreenFraction)}
+    retreatTriggerFraction: ${_fmt(battleRoom.rangedMonster.retreatTriggerFraction)}
+    retreatSpeedMultiplier: ${_fmt(battleRoom.rangedMonster.retreatSpeedMultiplier)}
+    retreatMaxSeconds: ${_fmt(battleRoom.rangedMonster.retreatMaxSeconds)}
 
 abilities:
   maxEnergy: ${_fmt(abilities.maxEnergy)}
